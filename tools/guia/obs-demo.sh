@@ -51,7 +51,7 @@ pgrep -f "Xvfb $DISP" >/dev/null || { Xvfb $DISP -screen 0 1600x900x24 >/dev/nul
 PS=$(pactl info | sed -n 's/^Server String: //p')
 export PULSE_SERVER="unix:$PS" PULSE_COOKIE="$HOME/.config/pulse/cookie"
 cd "$H"
-HOME="$H" DISPLAY=$DISP RITMOTRON_DEMO=1 RITMOTRON_TOTALCHATRON=1 RITMOTRON_ABRIR_PANEL=1 \
+HOME="$H" XDG_CONFIG_HOME="$H/.config" DISPLAY=$DISP RITMOTRON_DEMO=1 RITMOTRON_TOTALCHATRON=1 RITMOTRON_ABRIR_PANEL=1 \
   env ${RITMOTRON_EXTRA_ENV:-} timeout "$SECS" obs --multi --disable-shutdown-check --disable-updater >"$OUTD/obs-stdout.log" 2>&1 &
 OBSPID=$!
 echo "$H" > "$OUTD/home.txt"
