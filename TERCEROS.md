@@ -9,5 +9,6 @@ Ritmotron es obra de DarthPoti. Este archivo recoge solo los avisos que exigen l
 | Runtime de MinGW-w64 / GCC (libgcc_s_seh-1.dll, libstdc++-6.dll, libwinpthread-1.dll) | Bibliotecas que necesita libvosk.dll | GPL-3.0 con excepción de runtime de GCC; MIT/BSD (winpthreads) |
 | Lista de palabras frecuentes del español (data/vocabulario-es.txt), derivada de FrequencyWords de Hermit Dave (https://github.com/hermitdave/FrequencyWords, a partir de OpenSubtitles) | Vocabulario de comparación para no confundir los nombres del chat | CC BY-SA 4.0 |
 | Cabeceras de libobs (OBS Studio) | Compilación del plugin | GPL-2.0-or-later |
+| Qt 6 (el que trae OBS; no se distribuye con el plugin) | Panel, resumen y guía | LGPL-3.0 |
 
 Texto de la licencia Apache 2.0: https://www.apache.org/licenses/LICENSE-2.0

@@ -610,7 +610,7 @@ int rt_chat(struct rt_ritmo *r, double t, const char *plat, const char *user, co
 		return -1;
 	snprintf(m->plat, sizeof(m->plat), "%s", plat ? plat : "");
 	snprintf(m->user, sizeof(m->user), "%s", user);
-	snprintf(m->texto, sizeof(m->texto), "%s", *tx ? tx : es_evento ? "(sub, raid o regalo)" : "");
+	snprintf(m->texto, sizeof(m->texto), "%s", *tx ? tx : !es_evento ? "" : r->cfg.ingles ? "(sub, raid or gift)" : "(sub, raid o regalo)");
 	m->t = t;
 	m->prio = prio;
 	char ap[RT_APODOS][RT_PAL];
@@ -729,17 +729,17 @@ static void aviso(struct rt_ritmo *r, double t, struct rt_aviso *out, int max, i
 		r->min_avisos[m]++;
 }
 
-static const char *nombre_prio(int prio)
+static const char *nombre_prio(int prio, bool en)
 {
 	switch (prio) {
 	case RT_P_EVENTO:
-		return "evento";
+		return en ? "event" : "evento";
 	case RT_P_MENCION:
-		return "te nombra";
+		return en ? "mentions you" : "te nombra";
 	case RT_P_PREGUNTA:
-		return "pregunta";
+		return en ? "question" : "pregunta";
 	default:
-		return "mensaje";
+		return en ? "message" : "mensaje";
 	}
 }
 
@@ -763,19 +763,21 @@ int rt_tick(struct rt_ritmo *r, double t, struct rt_aviso *out, int max)
 		return 0;
 
 	/* silencio */
+	const bool en = r->cfg.ingles;
 	if (r->cfg.avisar_silencio && r->cfg.silencio_s > 0 && !r->hablando) {
 		double s = t - r->silencio_desde;
 		if (r->silencio_avisos == 0 && s >= r->cfg.silencio_s) {
 			r->silencio_avisos = 1;
 			r->ultimo_aviso_silencio = t;
-			aviso(r, t, out, max, &n, RT_AV_SILENCIO, 1, "Llevas %d s sin hablar", (int)(s + 0.5));
+			aviso(r, t, out, max, &n, RT_AV_SILENCIO, 1,
+			       en ? "You have been quiet for %d s" : "Llevas %d s sin hablar", (int)(s + 0.5));
 		} else if (r->silencio_avisos > 0 && r->cfg.repetir_s > 0 &&
 			   t - r->ultimo_aviso_silencio >= r->cfg.repetir_s) {
 			r->silencio_avisos++;
 			r->ultimo_aviso_silencio = t;
 			int min = (int)(s / 60.0), seg = (int)s % 60;
-			aviso(r, t, out, max, &n, RT_AV_SILENCIO, r->silencio_avisos, "Sigues sin hablar: %d min %02d s",
-			      min, seg);
+			aviso(r, t, out, max, &n, RT_AV_SILENCIO, r->silencio_avisos,
+			      en ? "Still quiet: %d min %02d s" : "Sigues sin hablar: %d min %02d s", min, seg);
 		}
 	}
 
@@ -802,11 +804,15 @@ int rt_tick(struct rt_ritmo *r, double t, struct rt_aviso *out, int max)
 		if (nuevos) {
 			r->ultimo_aviso_chat = t;
 			if (top && total > 1)
-				aviso(r, t, out, max, &n, RT_AV_CHAT, 1, "%s (%s, %s): «%.120s» · %d sin atender", top->user,
-				      top->plat, nombre_prio(top->prio), top->texto, total);
+				aviso(r, t, out, max, &n, RT_AV_CHAT, 1,
+				      en ? "%s (%s, %s): \"%.120s\" · %d unanswered" : "%s (%s, %s): «%.120s» · %d sin atender",
+				      top->user, top->plat, nombre_prio(top->prio, en), top->texto, total);
 			else if (top)
-				aviso(r, t, out, max, &n, RT_AV_CHAT, 1, "%s (%s, %s): «%.120s»", top->user, top->plat,
-				      nombre_prio(top->prio), top->texto);
+				aviso(r, t, out, max, &n, RT_AV_CHAT, 1, en ? "%s (%s, %s): \"%.120s\"" : "%s (%s, %s): «%.120s»",
+				      top->user, top->plat, nombre_prio(top->prio, en), top->texto);
+			else if (en)
+				aviso(r, t, out, max, &n, RT_AV_CHAT, 1, "%d unanswered %s in chat", total,
+				      total == 1 ? "message" : "messages");
 			else
 				aviso(r, t, out, max, &n, RT_AV_CHAT, 1, "%d %s sin atender en el chat", total,
 				      total == 1 ? "mensaje" : "mensajes");
@@ -896,15 +902,20 @@ char *rt_resumen_txt(const struct rt_ritmo *r, bool en)
 		hms(r->top[i].dur, d, sizeof(d));
 		bcat(&b, "  %d. %s (%s %02d:%02d:%02d)\n", i + 1, d, en ? "at" : "en el", s / 3600, s / 60 % 60, s % 60);
 	}
+	int nmsg = r->msgs_total - r->reacciones;
+	if (en)
+		bcat(&b, "\nChat: %d %s (%d quick %s not counted)\n", nmsg, nmsg == 1 ? "message" : "messages",
+		     r->reacciones, r->reacciones == 1 ? "reaction" : "reactions");
+	else
+		bcat(&b, "\nChat: %d %s (más %d %s)\n", nmsg, nmsg == 1 ? "mensaje" : "mensajes", r->reacciones,
+		     r->reacciones == 1 ? "reacción rápida que no cuenta" : "reacciones rápidas que no cuentan");
 	bcat(&b,
-	     en ? "\nChat: %d messages (%d quick reactions not counted)\n"
-		  "  Answered: %d (talking %d, saying their name %d, button %d, in chat %d)\n"
+	     en ? "  Answered: %d (talking %d, saying their name %d, button %d, in chat %d)\n"
 		  "  Unanswered: %d (questions, mentions or events: %d of %d)\n"
-		: "\nChat: %d mensajes (más %d reacciones rápidas que no cuentan)\n"
-		  "  Atendidos: %d (hablando %d, diciendo su nombre %d, botón %d, por el chat %d)\n"
+		: "  Atendidos: %d (hablando %d, diciendo su nombre %d, botón %d, por el chat %d)\n"
 		  "  Sin atender: %d (preguntas, menciones o eventos: %d de %d)\n",
-	     r->msgs_total - r->reacciones, r->reacciones, atendidos, r->at[RT_AT_HABLA], r->at[RT_AT_VOZ],
-	     r->at[RT_AT_BOTON], r->at[RT_AT_CHAT], r->at[RT_AT_CADUCA], r->prio_sin, r->prio_total);
+	     atendidos, r->at[RT_AT_HABLA], r->at[RT_AT_VOZ], r->at[RT_AT_BOTON], r->at[RT_AT_CHAT],
+	     r->at[RT_AT_CADUCA], r->prio_sin, r->prio_total);
 	for (int i = 0; i < r->n_sin_lista; i++)
 		bcat(&b, "  - %s\n", r->sin_lista[i]);
 	bcat(&b, en ? "\nAlerts: silence %d, chat %d, reminders %d\n" : "\nAvisos: silencio %d, chat %d, recordatorios %d\n",

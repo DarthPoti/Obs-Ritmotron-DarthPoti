@@ -3,12 +3,12 @@
 # Copyright (C) 2026 DarthPoti
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Requiere: gcc, libobs-dev, libcurl4-openssl-dev
+# Requiere: gcc, g++, libobs-dev, libcurl4-openssl-dev, qt6-base-dev
 # Uso: [VOSK_DIR=/ruta/con/libvosk.so] [MODEL_DIR=...] [VERSION=1.0.0] scripts/build-linux.sh
 # Sin VOSK_DIR/MODEL_DIR el plugin funciona igual, sin modo voz.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION=${VERSION:-0.0.0-fase0}
+VERSION=${VERSION:-1.0.0-beta.1}
 OBS_INC=${OBS_INC:-/usr/include/obs}
 OUT="$ROOT/build/linux"
 NAME="Ritmotron-$VERSION-linux-x86_64"
@@ -16,11 +16,15 @@ PKG="$OUT/$NAME"
 rm -rf "$OUT"; mkdir -p "$PKG/ritmotron/bin/64bit" "$PKG/ritmotron/data" "$OUT/obj"
 for f in "$ROOT"/src/*.c; do
   gcc -fPIC -O2 -std=gnu11 -Wall -Wno-unused-parameter -fvisibility=hidden \
-    -DRITMOTRON_VERSION="\"$VERSION\"" \
+    -DRITMOTRON_VERSION="\"$VERSION\"" -DRT_UPDATER_POSIX \
     -I"$OBS_INC" -c "$f" -o "$OUT/obj/$(basename "${f%.c}").o"
 done
-gcc -shared "$OUT"/obj/*.o -o "$PKG/ritmotron/bin/64bit/ritmotron.so" \
-  -lobs -lobs-frontend-api -lcurl -lm -lpthread -ldl
+QT="$(pkg-config --cflags Qt6Widgets)"
+for f in "$ROOT"/src/*.cpp; do
+  g++ -fPIC -O2 -std=c++17 -Wall -fvisibility=hidden $QT -I"$OBS_INC" -c "$f" -o "$OUT/obj/$(basename "${f%.cpp}").cpp.o"
+done
+g++ -shared "$OUT"/obj/*.o -o "$PKG/ritmotron/bin/64bit/ritmotron.so" \
+  -lobs -lobs-frontend-api -lcurl -lm -lpthread -ldl $(pkg-config --libs Qt6Widgets)
 cp -r "$ROOT/data/." "$PKG/ritmotron/data/"
 if [ -n "${VOSK_DIR:-}" ] && [ -f "$VOSK_DIR/libvosk.so" ]; then
   cp "$VOSK_DIR/libvosk.so" "$PKG/ritmotron/bin/64bit/"

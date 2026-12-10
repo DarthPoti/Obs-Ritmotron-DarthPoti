@@ -4,12 +4,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Ejecutar en macOS con Xcode Command Line Tools.
-# Uso: OBS_SRC=/ruta/obs-studio [VOSK_DYLIB=/ruta/libvosk.dyld] [MODEL_DIR=...] [VERSION=1.0.0] scripts/build-macos.sh
+# Uso: OBS_SRC=/ruta/obs-studio QT_DIR=/ruta/qt6-obs-deps [VOSK_DYLIB=/ruta/libvosk.dyld] [MODEL_DIR=...] [VERSION=1.0.0] scripts/build-macos.sh
 # libvosk NO se enlaza: Ritmotron la carga solo si activas el modo voz.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 : "${OBS_SRC:?Indica OBS_SRC (codigo de OBS Studio)}"
-VERSION=${VERSION:-0.0.0-fase0}
+VERSION=${VERSION:-1.0.0-beta.1}
 OUT="$ROOT/build/macos"
 NAME="Ritmotron-$VERSION-macos"
 BUNDLE="$OUT/$NAME/ritmotron.plugin"
@@ -30,13 +30,26 @@ fi
 
 ARCH="-arch arm64 -arch x86_64 -mmacosx-version-min=11.0"
 mkdir -p "$OUT/obj"
+if [ -n "${QT_DIR:-}" ] && [ -d "$QT_DIR/lib/QtWidgets.framework" ]; then
+  # panel, resumen y guia: cabeceras del Qt de obs-deps; los simbolos de Qt los
+  # pone OBS al cargar el plugin (-undefined dynamic_lookup)
+  QF="$QT_DIR/lib"
+  for f in guide-qt panel-qt; do
+    clang++ $ARCH -O2 -std=c++17 -fPIC -Wall -DQT_NO_DEBUG \
+      -F"$QF" -I"$QF/QtCore.framework/Headers" -I"$QF/QtGui.framework/Headers" -I"$QF/QtWidgets.framework/Headers" \
+      -I"$OBS_SRC/libobs" -c "$ROOT/src/$f.cpp" -o "$OUT/obj/$f.cpp.o"
+  done
+else
+  echo "ERROR: falta QT_DIR (Qt6 de obs-deps): sin el no hay panel ni guia" >&2
+  exit 1
+fi
 for f in "$ROOT"/src/*.c; do
   clang $ARCH -O2 -std=gnu11 -Wall -Wno-unused-parameter -Wno-missing-braces \
-    -DRITMOTRON_VERSION="\"$VERSION\"" \
+    -DRITMOTRON_VERSION="\"$VERSION\"" -DRT_UPDATER_POSIX \
     -I"$OUT/shim" -I"$OBS_SRC/libobs" -I"$OBS_SRC/UI/obs-frontend-api" \
     -c "$f" -o "$OUT/obj/$(basename "${f%.c}").o"
 done
-clang $ARCH "$OUT"/obj/*.o -bundle -undefined dynamic_lookup -lcurl \
+clang++ $ARCH "$OUT"/obj/*.o -bundle -undefined dynamic_lookup -lcurl \
   -o "$BUNDLE/Contents/MacOS/ritmotron"
 
 cp -r "$ROOT/data/." "$BUNDLE/Contents/Resources/"
@@ -96,7 +109,7 @@ Si no aparece "Abrir igualmente":
   al final), arrastra esta carpeta a la ventana, pulsa Intro y vuelve a abrir
   instalar.command.
 
-Despues: en OBS, filtros del microfono > + > Ritmotron.
+Despues: en OBS, Herramientas > CodePoti > Ritmotron > Anadir Ritmotron a mi microfono.
 TXT
 (cd "$OUT" && ditto -c -k --keepParent "$NAME" "$NAME.zip")
 echo "Listo: $OUT/$NAME.zip"

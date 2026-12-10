@@ -294,6 +294,30 @@ static void prueba_recordatorios(void)
 	rt_free(&r);
 }
 
+static void prueba_ingles(void)
+{
+	struct rt_ritmo r;
+	rt_init(&r);
+	r.cfg.ingles = true;
+	reset_avisos();
+	rt_empezar(&r, T);
+	habla(&r, 5);
+	audio(&r, 80, -62);
+	COMPRUEBA(strstr(ultimo[RT_AV_SILENCIO], "quiet") != NULL, "silencio en inglés: %s", ultimo[RT_AV_SILENCIO]);
+	rt_chat(&r, T, "twitch", "ana", "how are you?", false);
+	audio(&r, 40, -62);
+	COMPRUEBA(strstr(ultimo[RT_AV_CHAT], "question") != NULL, "chat en inglés: %s", ultimo[RT_AV_CHAT]);
+	rt_chat(&r, T, "twitch", "bob", "jaja", false);
+	rt_terminar(&r, T);
+	char *es = rt_resumen_txt(&r, false), *en = rt_resumen_txt(&r, true);
+	COMPRUEBA(strstr(es, "1 reacción rápida que no cuenta") != NULL, "singular en español:\n%s", es);
+	COMPRUEBA(strstr(en, "1 quick reaction not") != NULL && strstr(en, "1 message ") != NULL,
+		  "singular en inglés:\n%s", en);
+	free(es);
+	free(en);
+	rt_free(&r);
+}
+
 int main(void)
 {
 	prueba_texto();
@@ -301,6 +325,7 @@ int main(void)
 	prueba_silencio();
 	prueba_chat();
 	prueba_recordatorios();
+	prueba_ingles();
 	printf("%d de %d pruebas OK\n", ok, ok + fallos);
 	return fallos ? 1 : 0;
 }

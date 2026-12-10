@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #pragma once
 #ifndef RITMOTRON_VERSION
-#define RITMOTRON_VERSION "0.0.0-fase0"
+#define RITMOTRON_VERSION "1.0.0-beta.1"
 #endif
 #define RITMOTRON_REPO "DarthPoti/Obs-Ritmotron-DarthPoti"
 /* para los conectores de chat (copiados de TotalChatron, del mismo autor) */

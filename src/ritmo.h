@@ -48,6 +48,7 @@ struct rt_cfg {
 	double caduca_s;   /* a partir de aqui, sin atender y fuera de la lista */
 	double pausa_chat_s; /* minimo entre dos avisos de chat */
 	double espera_recordatorio_s; /* si estas hablando, el recordatorio espera a una pausa (maximo) */
+	bool ingles; /* textos de los avisos en ingles (idioma de OBS) */
 };
 
 void rt_cfg_defecto(struct rt_cfg *c);

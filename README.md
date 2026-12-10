@@ -9,19 +9,32 @@ Plugin de OBS Studio que te avisa **solo a ti** del ritmo de tu directo:
 
 Nada de esto sale en el directo: el pitido suena por la **monitorización** de OBS (tus cascos) y Ritmotron comprueba antes que ninguna captura de «Audio del escritorio» lo pueda meter en la emisión. Si no puede asegurarlo, no suena y el aviso queda solo en el panel.
 
-**Estado: fase 0 (prueba técnica), sin publicar.** Ver [docs/FASE0.md](docs/FASE0.md).
+<p align="center"><img src="assets/ritmotron-social-1280x640.png" alt="Ritmotron by DarthPoti" width="640"></p>
 
-Autor: DarthPoti · Licencia GPL-3.0-or-later · Windows, macOS y Linux.
+**Estado: 1.0.0-beta.1 (fase 1), sin publicar.** Ver [docs/FASE1.md](docs/FASE1.md) y [CHANGELOG.md](CHANGELOG.md).
 
-Declaración: código hecho con ayuda de IA (Claude) y revisado por DarthPoti.
+Autor: DarthPoti · Licencia GPL-3.0-or-later · Windows, macOS y Linux · OBS 30 o posterior.
 
-## Cómo se usa (fase 0)
+## Uso de IA
 
-1. Instala el paquete de tu sistema (en Windows, copia las carpetas `obs-plugins` y `data` dentro de la carpeta de OBS).
-2. En OBS, filtros de tu micrófono › **+** › **Ritmotron**.
+Código hecho con ayuda de IA (Claude) y revisado por DarthPoti. Lo decimos siempre, sin esconderlo.
+
+## Instalación
+
+- **Windows**: ejecuta `Ritmotron-<versión>-windows-x64-instalador.exe` con OBS cerrado. Se instala en `C:\ProgramData\obs-studio\plugins\ritmotron\`. (A mano: copia las carpetas `obs-plugins` y `data` del zip dentro de la carpeta de OBS.)
+- **macOS**: descomprime el zip y abre `instalar.command` (lee `LEEME-PRIMERO.txt` si macOS lo bloquea).
+- **Linux**: descomprime el `.tar.gz` y ejecuta `instalar.sh`.
+
+## Cómo se usa
+
+1. Al abrir OBS sale la guía (también en Herramientas › CodePoti › Ritmotron › Guía de uso).
+2. **Herramientas › CodePoti › Ritmotron › Añadir Ritmotron a mi micrófono** (o filtros del micro › **+** › **Ritmotron**). Ahí están todos los ajustes.
 3. Escribe tu canal de Twitch, Kick y/o YouTube (o deja que lo lea de TotalChatron si lo tienes).
 4. Pulsa **Probar pitido** con OBS sin emitir: te dice si el pitido se quedaría solo en tus cascos.
-5. Para probar sin emitir: **Empezar / terminar prueba**. Los avisos salen en el registro de OBS (`[Ritmotron] AVISO`) y, si está permitido, con pitido.
+5. Mira el panel **Ritmotron** mientras emites. Para probar sin emitir: botón **Prueba**.
+6. Al acabar el directo se abre el **resumen** con su gráfica (se guardan todos).
+
+Atajos opcionales en Ajustes › Atajos: «Ritmotron: pausar / reanudar avisos de silencio» y «Ritmotron: dar todo el chat por atendido».
 
 ## Modo voz (opcional)
 
@@ -29,7 +42,8 @@ Si lo activas, Ritmotron reconoce cuando dices el nombre de alguien del chat (Vo
 
 ## Compilar
 
-- Linux: `scripts/build-linux.sh` (libobs-dev y libcurl).
-- Windows (desde Linux con MinGW-w64): `OBS_LIBOBS=... scripts/build-windows.sh`.
-- macOS: `OBS_SRC=... scripts/build-macos.sh`.
-- Pruebas: `tests/test_ritmo.c` (núcleo) y `tests/e2e.sh` (OBS real, voces y chat simulado, fugas del pitido con PulseAudio).
+- Linux: `scripts/build-linux.sh` (libobs-dev, libcurl y qt6-base-dev).
+- Windows: `scripts/build-ui-windows.cmd` en Windows con MSVC y el Qt de obs-deps (panel, resumen y guía: `ritmotron-ui.dll`), y el resto desde Linux con MinGW-w64: `OBS_LIBOBS=... UI_DLL=... scripts/build-windows.sh` (también hace el instalador si hay NSIS).
+- macOS: `OBS_SRC=... QT_DIR=... scripts/build-macos.sh`.
+- Pruebas: `tests/test_ritmo.c` (núcleo), `tests/e2e.sh` (libobs, voces y chat simulado, fugas del pitido con PulseAudio) y `tests/obs_panel.sh` (OBS de verdad con interfaz).
+- Marca y guía: `tools/marca/hacer.sh`, `tools/guia/capturas.sh` + `tools/guia/gen.py`.

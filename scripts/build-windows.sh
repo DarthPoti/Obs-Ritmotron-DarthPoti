@@ -4,7 +4,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Uso: OBS_LIBOBS=/ruta/obs-studio/libobs [VOSK_DIR=/ruta/con/libvosk.dll] \
-#      [MODEL_DIR=/ruta/vosk-model-small-es-0.42] scripts/build-windows.sh
+#      [MODEL_DIR=/ruta/vosk-model-small-es-0.42] [UI_DLL=ritmotron-ui.dll] scripts/build-windows.sh
+# ritmotron-ui.dll (panel, resumen y guia, MSVC + Qt de OBS): scripts/build-ui-windows.cmd
 # libvosk.dll NO se enlaza: Ritmotron la carga solo si activas el modo voz.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -12,7 +13,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 : "${OBS_FRONTEND:=$OBS_LIBOBS/../UI/obs-frontend-api}"
 CC=${CC:-x86_64-w64-mingw32-gcc}
 DLLTOOL=${DLLTOOL:-x86_64-w64-mingw32-dlltool}
-VERSION=${VERSION:-0.0.0-fase0}
+VERSION=${VERSION:-1.0.0-beta.1}
 OUT="$ROOT/build/windows"
 OBJ="$OUT/obj"
 rm -rf "$OUT"; mkdir -p "$OBJ" "$OUT/shim"
@@ -53,6 +54,11 @@ PKG="$OUT/Ritmotron-$VERSION-windows-x64"
 mkdir -p "$PKG/obs-plugins/64bit" "$PKG/data/obs-plugins/ritmotron"
 cp "$OUT/ritmotron.dll" "$PKG/obs-plugins/64bit/"
 cp -r "$ROOT/data/." "$PKG/data/obs-plugins/ritmotron/"
+if [ -n "${UI_DLL:-}" ] && [ -f "$UI_DLL" ]; then
+  cp "$UI_DLL" "$PKG/data/obs-plugins/ritmotron/ritmotron-ui.dll"
+else
+  echo "AVISO: sin ritmotron-ui.dll (MSVC): no habra panel ni ventana del resumen en Windows"
+fi
 if [ -n "${VOSK_DIR:-}" ] && [ -f "$VOSK_DIR/libvosk.dll" ]; then
   cp "$VOSK_DIR"/libvosk.dll "$VOSK_DIR"/libgcc_s_seh-1.dll "$VOSK_DIR"/libstdc++-6.dll \
      "$VOSK_DIR"/libwinpthread-1.dll "$PKG/obs-plugins/64bit/"
@@ -69,3 +75,12 @@ cp "$ROOT/LICENSE" "$ROOT/TERCEROS.md" "$PKG/"
 cp "$ROOT/README.md" "$PKG/" 2>/dev/null || true
 (cd "$OUT" && rm -f "$(basename "$PKG").zip" && zip -qr "$(basename "$PKG").zip" "$(basename "$PKG")")
 echo "Listo: $PKG.zip"
+
+# instalador (si hay NSIS): plantilla comun CodePoti (C:\ProgramData\obs-studio\plugins\ritmotron)
+if command -v makensis >/dev/null; then
+  VIVER="$(echo "$VERSION" | sed "s/[^0-9.].*//")"
+  makensis -V2 -DVERSION="$VERSION" -DVIVERSION="${VIVER:-0.0.0}" -DPKG="$PKG" \
+    -DOUTFILE="$OUT/Ritmotron-$VERSION-windows-x64-instalador.exe" "$ROOT/installer/ritmotron.nsi"
+  (cd "$OUT" && sha256sum "Ritmotron-$VERSION-windows-x64-instalador.exe" "$(basename "$PKG").zip" > SHA256SUMS.txt)
+  echo "Instalador: $OUT/Ritmotron-$VERSION-windows-x64-instalador.exe"
+fi

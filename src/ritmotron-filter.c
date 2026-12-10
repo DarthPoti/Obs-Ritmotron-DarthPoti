@@ -8,7 +8,7 @@
  * YouTube) te avisa EN PRIVADO cuando llevas rato callado, cuando hay
  * mensajes sin atender y cuando toca un recordatorio. Nada de esto sale en
  * el directo: el pitido va solo a tus cascos (monitorizacion) y el aviso
- * visual sale en el panel de OBS (fase 1; en la fase 0, registro y señal
+ * visual sale en el panel acoplable «Ritmotron» (y en la señal
  * «ritmotron_aviso»). Al acabar el directo guarda un resumen.
  */
 #include <obs-module.h>
@@ -25,6 +25,7 @@
 #include "voz.h"
 #include "chat.h"
 #include "texto.h"
+#include "ui-api.h"
 
 #define T_(s) obs_module_text(s)
 
@@ -47,6 +48,7 @@ struct ritmotron {
 	char ultimo_aviso[400];
 	char ultimo_resumen[512];
 	bool prueba_manual; /* «Empezar prueba» del boton */
+	bool resumen_auto;
 	/* fin mtx */
 
 	/* conexiones propias de chat */
@@ -79,6 +81,12 @@ static double now_s(void)
 static volatile long g_emitiendo = 0, g_grabando = 0;
 static pthread_mutex_t g_mtx = PTHREAD_MUTEX_INITIALIZER;
 static char g_escena[256] = "";
+
+/* ultimo aviso y resumen, para el panel (protegidos por g_mtx) */
+static uint32_t g_aviso_seq = 0, g_resumen_seq = 0;
+static int g_aviso_tipo = 0, g_aviso_nivel = 0;
+static double g_aviso_t = 0;
+static char g_aviso[400] = "";
 
 static pthread_mutex_t vivos_mtx = PTHREAD_MUTEX_INITIALIZER;
 static struct ritmotron *vivos[16];
@@ -292,6 +300,13 @@ static void emite_aviso(struct ritmotron *rt, const struct rt_aviso *a, bool pit
 	pthread_mutex_lock(&rt->mtx);
 	snprintf(rt->ultimo_aviso, sizeof(rt->ultimo_aviso), "%s", a->texto);
 	pthread_mutex_unlock(&rt->mtx);
+	pthread_mutex_lock(&g_mtx);
+	g_aviso_seq++;
+	g_aviso_tipo = a->tipo;
+	g_aviso_nivel = a->nivel;
+	g_aviso_t = now_s();
+	snprintf(g_aviso, sizeof(g_aviso), "%s", a->texto);
+	pthread_mutex_unlock(&g_mtx);
 	struct calldata cd;
 	calldata_init(&cd);
 	calldata_set_string(&cd, "tipo", TIPO_ID[a->tipo]);
@@ -335,6 +350,9 @@ static void guarda_resumen(struct ritmotron *rt, char *txt_es, char *txt_en, cha
 	pthread_mutex_lock(&rt->mtx);
 	snprintf(rt->ultimo_resumen, sizeof(rt->ultimo_resumen), "%s", ok ? ruta.array : "");
 	pthread_mutex_unlock(&rt->mtx);
+	pthread_mutex_lock(&g_mtx);
+	g_resumen_seq++;
+	pthread_mutex_unlock(&g_mtx);
 	struct calldata cd;
 	calldata_init(&cd);
 	calldata_set_string(&cd, "ruta", ok ? ruta.array : "");
@@ -359,11 +377,36 @@ static bool escena_en_pausa(struct ritmotron *rt)
 	return strstr(rt->escenas_pausa, key) != NULL;
 }
 
+/* RITMOTRON_DEMO=1 (solo para las capturas de la guia): prueba en marcha y
+ * unos mensajes de ejemplo en el chat */
+static void demo(struct ritmotron *rt)
+{
+	static const char *m[][4] = {
+		{"twitch", "LunaGamer", "¿qué sensibilidad usas en el ratón?", "how do you set your mouse sensitivity?"},
+		{"kick", "ElTioPaco", "poti sube el volumen del juego porfa", "poti turn the game volume up please"},
+		{"youtube", "Marta R.", "primera vez por aquí, me encanta el canal", "first time here, love the channel"},
+		{"twitch", "xX_Dark99_Xx", "esa jugada ha sido brutal", "that play was insane"},
+	};
+	const char *loc = obs_get_locale();
+	int en = loc && strncmp(loc, "es", 2) == 0 ? 2 : 3;
+	pthread_mutex_lock(&rt->mtx);
+	rt->prueba_manual = true;
+	rt_set_nombres(&rt->r, "poti, darth");
+	pthread_mutex_unlock(&rt->mtx);
+	os_sleep_ms(400);
+	for (int i = 0; i < 4; i++) {
+		pthread_mutex_lock(&rt->mtx);
+		rt_chat(&rt->r, now_s() - 40 + i * 6, m[i][0], m[i][1], m[i][en], false);
+		pthread_mutex_unlock(&rt->mtx);
+	}
+}
+
 static void *vigia_hilo(void *d)
 {
 	struct ritmotron *rt = d;
 	os_set_thread_name("ritmotron-vigia");
 	struct rt_aviso av[8];
+	bool demo_hecha = !getenv("RITMOTRON_DEMO");
 	while (!rt->stop) {
 		os_event_timedwait(rt->ev, 250);
 		if (rt->stop)
@@ -396,6 +439,28 @@ static void *vigia_hilo(void *d)
 		bool pitido = rt->pitido;
 		pthread_mutex_unlock(&rt->mtx);
 
+		if (!demo_hecha && rt->r.vigilando) {
+			demo_hecha = true;
+			demo(rt);
+		}
+		if (demo_hecha && getenv("RITMOTRON_DEMO_FIN") && rt->prueba_manual && rt->r.vigilando &&
+		    t - rt->r.t_inicio > atof(getenv("RITMOTRON_DEMO_FIN"))) {
+			pthread_mutex_lock(&rt->mtx);
+			rt->prueba_manual = false; /* demo: acaba la prueba y sale el resumen */
+			pthread_mutex_unlock(&rt->mtx);
+			os_event_signal(rt->ev);
+		}
+		if (demo_hecha && getenv("RITMOTRON_DEMO_PAUSA") && !rt->pausa_manual && rt->r.vigilando &&
+		    t - rt->r.t_inicio > atof(getenv("RITMOTRON_DEMO_PAUSA"))) {
+			pthread_mutex_lock(&rt->mtx);
+			rt->pausa_manual = true; /* demo: captura del panel en pausa */
+			pthread_mutex_unlock(&rt->mtx);
+		}
+		if (!demo_hecha && rt->stop == false && !rt->r.vigilando) {
+			pthread_mutex_lock(&rt->mtx);
+			rt->prueba_manual = true;
+			pthread_mutex_unlock(&rt->mtx);
+		}
 		/* fuera del candado: OBS, señales y archivos */
 		for (int i = 0; i < n; i++)
 			emite_aviso(rt, &av[i], pitido);
@@ -467,6 +532,8 @@ static void rt_update(void *data, obs_data_t *s)
 	c.chat_prio_espera_s = (double)obs_data_get_int(s, "chat_prio_espera_s");
 	bool modo_voz = obs_data_get_bool(s, "modo_voz");
 	c.modo_voz = modo_voz;
+	const char *loc = obs_get_locale();
+	c.ingles = !(loc && strncmp(loc, "es", 2) == 0);
 
 	/* tus cuentas: los canales que pones (el de YouTube si es un @nombre) */
 	struct dstr cuentas = {0};
@@ -508,6 +575,7 @@ static void rt_update(void *data, obs_data_t *s)
 	rt->pitido = obs_data_get_bool(s, "pitido");
 	rt->pausa_mute = obs_data_get_bool(s, "pausa_mute");
 	rt->usar_totalchatron = obs_data_get_bool(s, "totalchatron");
+	rt->resumen_auto = obs_data_get_bool(s, "resumen_auto");
 	bfree(rt->escenas_pausa);
 	rt->escenas_pausa = bstrdup(esc.array);
 	pthread_mutex_unlock(&rt->mtx);
@@ -536,6 +604,7 @@ static void rt_defaults(obs_data_t *s)
 	obs_data_set_default_int(s, "chat_espera_s", 45);
 	obs_data_set_default_int(s, "chat_prio_espera_s", 25);
 	obs_data_set_default_bool(s, "totalchatron", true);
+	obs_data_set_default_bool(s, "resumen_auto", true);
 	/* el texto de serie va en el idioma de OBS («\n» en el .ini = salto de linea) */
 	struct dstr rec = {0};
 	dstr_copy(&rec, T_("Recordatorios.Defecto"));
@@ -664,6 +733,7 @@ static obs_properties_t *rt_properties(void *data)
 		dstr_free(&t);
 	}
 	obs_properties_add_button(g, "b_probar", T_("ProbarPitido"), b_probar);
+	obs_properties_add_bool(g, "resumen_auto", T_("ResumenAuto"));
 	obs_properties_add_group(props, "g_avisos", T_("Grupo.Avisos"), OBS_GROUP_NORMAL, g);
 
 	/* chat */
@@ -790,3 +860,266 @@ struct obs_source_info ritmotron_filter_info = {
 	.get_properties = rt_properties,
 	.filter_audio = rt_filter_audio,
 };
+
+/* ---------- panel ---------- */
+
+/* primer filtro vivo, con vivos_mtx cogido */
+static struct ritmotron *primero(void)
+{
+	for (int i = 0; i < 16; i++)
+		if (vivos[i])
+			return vivos[i];
+	return NULL;
+}
+
+static int cmp_pend(const void *a, const void *b)
+{
+	const struct rt_ui_pend *x = a, *y = b;
+	bool px = x->prio != RT_P_NORMAL, py = y->prio != RT_P_NORMAL;
+	if (px != py)
+		return px ? -1 : 1;
+	return y->espera_s - x->espera_s;
+}
+
+void ritmotron_ui_estado(struct rt_ui_estado *e)
+{
+	memset(e, 0, sizeof(*e));
+	e->rec_falta_s = -1;
+	double t = now_s();
+	pthread_mutex_lock(&g_mtx);
+	e->aviso_seq = g_aviso_seq;
+	e->resumen_seq = g_resumen_seq;
+	e->aviso_tipo = g_aviso_tipo;
+	e->aviso_nivel = g_aviso_nivel;
+	e->aviso_hace_s = g_aviso_seq ? (int)(t - g_aviso_t) : -1;
+	snprintf(e->aviso, sizeof(e->aviso), "%s", g_aviso);
+	pthread_mutex_unlock(&g_mtx);
+
+	char f[256];
+	e->pitido_estado = rt_pitido_comprobar(f, sizeof(f));
+	snprintf(e->pitido_info, sizeof(e->pitido_info), "%s", f);
+
+	pthread_mutex_lock(&vivos_mtx);
+	for (int i = 0; i < 16; i++)
+		if (vivos[i])
+			e->filtros++;
+	struct ritmotron *rt = primero();
+	if (!rt) {
+		pthread_mutex_unlock(&vivos_mtx);
+		return;
+	}
+	obs_source_t *padre = obs_filter_get_parent(rt->source);
+	if (padre) {
+		snprintf(e->fuente, sizeof(e->fuente), "%s", obs_source_get_name(padre));
+		e->micro_silenciado = obs_source_muted(padre);
+	}
+	pthread_mutex_lock(&rt->voz_mtx);
+	if (rt->voz)
+		rt_voz_estado(rt->voz, e->voz, sizeof(e->voz));
+	pthread_mutex_unlock(&rt->voz_mtx);
+
+	pthread_mutex_lock(&rt->mtx);
+	const struct rt_ritmo *r = &rt->r;
+	e->vigilando = r->vigilando;
+	e->prueba = rt->prueba_manual;
+	e->pausado = r->pausado;
+	e->pausa_manual = rt->pausa_manual;
+	e->escena_pausa = escena_en_pausa(rt);
+	e->hablando = r->hablando;
+	e->vigilar = rt->vigilar;
+	e->avisar_silencio = r->cfg.avisar_silencio;
+	e->avisar_chat = r->cfg.avisar_chat;
+	e->pitido = rt->pitido;
+	e->modo_voz = r->cfg.modo_voz;
+	e->resumen_auto = rt->resumen_auto;
+	e->silencio_max = (int)r->cfg.silencio_s;
+	e->silencio_s = r->vigilando && !r->hablando && !r->pausado ? (int)(t - r->silencio_desde) : 0;
+	if (e->silencio_s < 0)
+		e->silencio_s = 0;
+	e->nivel_db = (float)r->nivel_db;
+	e->umbral_db = (float)r->umbral_actual;
+	if (r->vigilando) {
+		double dur = t - r->t_inicio;
+		e->duracion_s = (int)dur;
+		e->habla_pct = dur > 1 ? (int)(100.0 * r->habla_total / dur + 0.5) : 0;
+		for (int i = 0; i < r->n_rec; i++) {
+			const struct rt_recordatorio *rc = &r->rec[i];
+			int falta = (int)((double)(rc->veces + 1) * rc->minutos * 60.0 - dur);
+			if (falta < 0)
+				falta = 0;
+			if (e->rec_falta_s < 0 || falta < e->rec_falta_s) {
+				e->rec_falta_s = falta;
+				snprintf(e->rec_texto, sizeof(e->rec_texto), "%s", rc->texto);
+			}
+		}
+	}
+	for (int i = 0; i < 3; i++)
+		e->avisos[i] = r->avisos[i];
+	/* pendientes: todos a un bufer, se ordenan y se quedan los primeros */
+	struct rt_ui_pend tmp[64];
+	int nt = 0;
+	for (size_t i = 0; i < r->n_msgs; i++) {
+		const struct rt_msg *m = &r->msgs[i];
+		if (m->atendido != RT_AT_NO)
+			continue;
+		e->pend_total++;
+		if (m->prio != RT_P_NORMAL)
+			e->pend_prio++;
+		if (nt < 64) {
+			struct rt_ui_pend *p = &tmp[nt++];
+			snprintf(p->plat, sizeof(p->plat), "%s", m->plat);
+			snprintf(p->user, sizeof(p->user), "%s", m->user);
+			snprintf(p->texto, sizeof(p->texto), "%s", m->texto);
+			p->prio = m->prio;
+			p->espera_s = (int)(t - m->t);
+			p->avisado = m->avisado;
+		}
+	}
+	qsort(tmp, (size_t)nt, sizeof(tmp[0]), cmp_pend);
+	e->n_pend = nt < RT_UI_PEND ? nt : RT_UI_PEND;
+	memcpy(e->pend, tmp, sizeof(tmp[0]) * (size_t)e->n_pend);
+
+	bool tc = rt->usar_totalchatron && ritmotron_totalchatron_presente();
+	if (tc) {
+		snprintf(e->chat, sizeof(e->chat), "TotalChatron");
+	} else {
+		struct dstr c = {0};
+		for (int i = 0; i < RC_PLATFORM_COUNT; i++)
+			if (rt->conn_canal[i][0])
+				dstr_catf(&c, "%s%s %s: %s", c.len ? " · " : "", rc_platform_name((rc_platform_t)i),
+					  rt->conn_canal[i], rt->chat_estado[i][0] ? rt->chat_estado[i] : "...");
+		snprintf(e->chat, sizeof(e->chat), "%s", c.array ? c.array : "");
+		dstr_free(&c);
+	}
+	pthread_mutex_unlock(&rt->mtx);
+	pthread_mutex_unlock(&vivos_mtx);
+}
+
+static void para_todos(void (*f)(struct ritmotron *, void *), void *d)
+{
+	pthread_mutex_lock(&vivos_mtx);
+	for (int i = 0; i < 16; i++)
+		if (vivos[i])
+			f(vivos[i], d);
+	pthread_mutex_unlock(&vivos_mtx);
+}
+
+static void f_pausa(struct ritmotron *rt, void *d)
+{
+	pthread_mutex_lock(&rt->mtx);
+	rt->pausa_manual = *(bool *)d;
+	pthread_mutex_unlock(&rt->mtx);
+	os_event_signal(rt->ev);
+}
+
+void ritmotron_ui_pausa(bool on)
+{
+	para_todos(f_pausa, &on);
+	blog(LOG_INFO, "[Ritmotron] pausa manual %s", on ? "puesta" : "quitada");
+}
+
+bool ritmotron_ui_pausado(void)
+{
+	bool p = false;
+	pthread_mutex_lock(&vivos_mtx);
+	struct ritmotron *rt = primero();
+	if (rt) {
+		pthread_mutex_lock(&rt->mtx);
+		p = rt->pausa_manual;
+		pthread_mutex_unlock(&rt->mtx);
+	}
+	pthread_mutex_unlock(&vivos_mtx);
+	return p;
+}
+
+static void f_prueba(struct ritmotron *rt, void *d)
+{
+	pthread_mutex_lock(&rt->mtx);
+	rt->prueba_manual = *(bool *)d;
+	pthread_mutex_unlock(&rt->mtx);
+	os_event_signal(rt->ev);
+}
+
+void ritmotron_ui_prueba(bool on)
+{
+	para_todos(f_prueba, &on);
+}
+
+struct atender_d {
+	const char *user;
+	int n;
+};
+
+static void f_atender(struct ritmotron *rt, void *d)
+{
+	struct atender_d *a = d;
+	pthread_mutex_lock(&rt->mtx);
+	a->n += rt_atender(&rt->r, now_s(), a->user);
+	pthread_mutex_unlock(&rt->mtx);
+}
+
+int ritmotron_ui_atender(const char *user)
+{
+	struct atender_d a = {user && *user ? user : NULL, 0};
+	para_todos(f_atender, &a);
+	blog(LOG_INFO, "[Ritmotron] Atendido%s%s: %d mensaje(s)", a.user ? " " : "", a.user ? a.user : "", a.n);
+	return a.n;
+}
+
+bool ritmotron_ui_resumen_actual(struct rt_ui_resumen *out)
+{
+	const char *loc = obs_get_locale();
+	bool en = !(loc && strncmp(loc, "es", 2) == 0);
+	bool hay = false;
+	pthread_mutex_lock(&vivos_mtx);
+	struct ritmotron *rt = primero();
+	if (rt) {
+		pthread_mutex_lock(&rt->mtx);
+		const struct rt_ritmo *r = &rt->r;
+		if (r->vigilando || r->min_n > 0) {
+			hay = true;
+			out->hay = true;
+			out->en_curso = r->vigilando;
+			out->silencio_aviso_s = (int)r->cfg.silencio_s;
+			out->min_n = r->min_n < RT_UI_MIN ? r->min_n : RT_UI_MIN;
+			for (int m = 0; m < out->min_n; m++) {
+				out->habla[m] = r->min_habla[m];
+				out->msgs[m] = r->min_msgs[m];
+				out->avisos[m] = r->min_avisos[m];
+			}
+			char *txt = rt_resumen_txt(r, en);
+			snprintf(out->texto, sizeof(out->texto), "%s", txt ? txt : "");
+			free(txt);
+		}
+		pthread_mutex_unlock(&rt->mtx);
+	}
+	pthread_mutex_unlock(&vivos_mtx);
+	return hay;
+}
+
+static void f_resumen_auto(struct ritmotron *rt, void *d)
+{
+	bool on = *(bool *)d;
+	pthread_mutex_lock(&rt->mtx);
+	rt->resumen_auto = on;
+	pthread_mutex_unlock(&rt->mtx);
+	obs_data_t *s = obs_source_get_settings(rt->source);
+	obs_data_set_bool(s, "resumen_auto", on);
+	obs_data_release(s);
+}
+
+void ritmotron_ui_set_resumen_auto(bool on)
+{
+	para_todos(f_resumen_auto, &on);
+}
+
+obs_source_t *ritmotron_ui_fuente(void)
+{
+	obs_source_t *src = NULL;
+	pthread_mutex_lock(&vivos_mtx);
+	struct ritmotron *rt = primero();
+	if (rt)
+		src = obs_source_get_ref(obs_filter_get_parent(rt->source));
+	pthread_mutex_unlock(&vivos_mtx);
+	return src;
+}

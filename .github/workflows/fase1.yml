@@ -1,0 +1,191 @@
+# Ritmotron by DarthPoti - compila y prueba en Windows, macOS y Linux
+# (fase 1, 1.0.0-beta.1: NO publica releases)
+name: Fase 1 (beta, sin publicar)
+
+on:
+  push:
+    branches: ['claude/**', main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OBS_TAG: 30.2.3      # cabeceras de libobs (funciona en OBS 30 a 33)
+  OBS_WIN: 33.0.1      # OBS de verdad para cargar la DLL en Windows
+  QT_DEPS: 2024-05-08  # Qt6 de obs-deps (panel, resumen y guia en Windows y Mac)
+  MODEL: vosk-model-small-es-0.42
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Herramientas
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libobs-dev obs-studio libcurl4-openssl-dev qt6-base-dev pkg-config g++ \
+            xvfb xdotool imagemagick pulseaudio pulseaudio-utils fonts-dejavu-core
+      - name: Pruebas del nucleo
+        run: |
+          gcc -O1 -Wall -Wextra -o test_ritmo tests/test_ritmo.c src/ritmo.c src/texto.c -lm
+          ./test_ritmo | tail -1
+      - name: Dependencias (Vosk y modelo de voz)
+        run: |
+          mkdir -p deps && cd deps
+          pip download vosk==0.3.45 --no-deps --platform manylinux_2_12_x86_64 --only-binary=:all: -d .
+          python3 -m zipfile -e vosk-0.3.45-*.whl whl
+          curl -fsSL -o modelo.zip "https://alphacephei.com/vosk/models/$MODEL.zip"
+          python3 -m zipfile -e modelo.zip .
+      - name: Compilar
+        run: VOSK_DIR=deps/whl/vosk MODEL_DIR="deps/$MODEL" scripts/build-linux.sh
+      - name: Prueba completa con libobs (voces, chat simulado y fugas del pitido)
+        run: |
+          pulseaudio --start --exit-idle-time=-1
+          export RT_PULSE_PLUGIN=/usr/lib/x86_64-linux-gnu/obs-plugins/linux-pulseaudio.so
+          export RT_PULSE_DATA=/usr/share/obs/obs-plugins/linux-pulseaudio
+          Xvfb :99 -screen 0 1280x720x24 & sleep 2
+          DISPLAY=:99 tests/e2e.sh build/linux/Ritmotron-*-linux-x86_64/ritmotron
+      - name: OBS de verdad con interfaz (panel, avisos, resumen y cierre limpio)
+        run: tests/obs_panel.sh salida-panel
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux
+          path: |
+            build/linux/*.tar.gz
+            salida-panel/*.png
+            salida-panel/*.log
+
+  ui-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Qt6 de obs-deps
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/obsproject/obs-deps/releases/download/$env:QT_DEPS/windows-deps-qt6-$env:QT_DEPS-x64.zip" -OutFile qt6.zip
+          Expand-Archive qt6.zip -DestinationPath deps\qt6
+      - name: Compilar ritmotron-ui.dll (MSVC, Qt de OBS)
+        shell: cmd
+        run: |
+          set QT_DIR=%CD%\deps\qt6
+          call scripts\build-ui-windows.cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-windows
+          path: build/ui-windows/ritmotron-ui.dll
+
+  windows:
+    needs: [ui-windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Herramientas
+        run: sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends mingw-w64 zip nsis
+      - uses: actions/download-artifact@v4
+        with: { name: ui-windows, path: deps/ui }
+      - name: Dependencias
+        run: |
+          git clone -q --depth 1 --branch "$OBS_TAG" https://github.com/obsproject/obs-studio.git deps/obs-studio
+          cd deps
+          pip download vosk==0.3.45 --no-deps --platform win_amd64 --only-binary=:all: -d .
+          python3 -m zipfile -e vosk-0.3.45-py3-none-win_amd64.whl whl
+          curl -fsSL -o modelo.zip "https://alphacephei.com/vosk/models/$MODEL.zip"
+          python3 -m zipfile -e modelo.zip .
+      - name: Compilar (MinGW) e instalador (NSIS, plantilla comun CodePoti)
+        run: OBS_LIBOBS=deps/obs-studio/libobs VOSK_DIR=deps/whl/vosk MODEL_DIR="deps/$MODEL" UI_DLL=deps/ui/ritmotron-ui.dll scripts/build-windows.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            build/windows/*.zip
+            build/windows/*-instalador.exe
+            build/windows/SHA256SUMS.txt
+
+  windows-prueba:
+    # Windows de verdad: las DLL cargan con las de OBS 33 y el instalador
+    # instala y desinstala limpio en C:\ProgramData\obs-studio\plugins\ritmotron
+    needs: [windows]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: windows, path: paquete }
+      - name: OBS Studio portable
+        shell: pwsh
+        run: |
+          $rel = Invoke-RestMethod "https://api.github.com/repos/obsproject/obs-studio/releases/tags/$env:OBS_WIN"
+          $a = $rel.assets | Where-Object { $_.name -like '*Windows-x64.zip' } | Select-Object -First 1
+          Write-Host "OBS: $($a.name)"
+          Invoke-WebRequest $a.browser_download_url -OutFile obs.zip
+          Expand-Archive obs.zip -DestinationPath obs
+      - name: Cargar ritmotron.dll, ritmotron-ui.dll (Qt de OBS) y libvosk.dll
+        shell: pwsh
+        run: |
+          Expand-Archive (Get-ChildItem paquete\*.zip | Select-Object -First 1).FullName -DestinationPath p
+          $pkg = (Get-ChildItem p | Select-Object -First 1).FullName
+          $bin = (Get-ChildItem obs -Recurse -Filter obs.dll | Select-Object -First 1).DirectoryName
+          Copy-Item "$pkg\obs-plugins\64bit\*" $bin
+          Copy-Item "$pkg\data\obs-plugins\ritmotron\ritmotron-ui.dll" $bin
+          Add-Type -Namespace W -Name K -MemberDefinition @'
+          [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] public static extern System.IntPtr LoadLibraryExW(string f, System.IntPtr h, uint fl);
+          [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Ansi)] public static extern System.IntPtr GetProcAddress(System.IntPtr h, string n);
+          '@
+          foreach ($d in 'ritmotron.dll','ritmotron-ui.dll','libvosk.dll') {
+            $h = [W.K]::LoadLibraryExW("$bin\$d", [IntPtr]::Zero, 0x00000008)
+            if ($h -eq [IntPtr]::Zero) { Write-Error "$d no carga: error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"; exit 1 }
+            Write-Host "$d carga con OBS $env:OBS_WIN"
+            if ($d -eq 'ritmotron-ui.dll') {
+              foreach ($f in 'rt_dock_create','rt_dock_show','rt_resumen_show','rt_panel_close','ct_guide_qt_show','ct_codepoti_menu_add') {
+                if ([W.K]::GetProcAddress($h, $f) -eq [IntPtr]::Zero) { Write-Error "falta $f en ritmotron-ui.dll"; exit 1 }
+              }
+              Write-Host "ritmotron-ui.dll: panel, resumen, guia y menu CodePoti presentes"
+            }
+          }
+      - name: Instalador en silencio (plantilla comun ProgramData) y desinstalador
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem paquete\*-instalador.exe | Select-Object -First 1).FullName
+          $p = Start-Process $exe -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode) { Write-Error "instalador: codigo $($p.ExitCode)"; exit 1 }
+          $d = "$env:ProgramData\obs-studio\plugins\ritmotron"
+          Get-ChildItem $d | ForEach-Object { $_.FullName }
+          foreach ($f in 'ritmotron.dll','libvosk.dll','data\ritmotron-ui.dll','data\locale\es-ES.ini','data\locale\en-US.ini','data\guia\es\paso-1.png','data\guia\en\paso-7.png','data\logo-ritmotron.png','data\modelo-es','desinstalar-ritmotron.exe','LICENSE','TERCEROS.md') {
+            if (-not (Test-Path "$d\$f")) { Write-Error "falta $f"; exit 1 }
+          }
+          $u = Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Ritmotron' -ErrorAction SilentlyContinue
+          if (-not $u) { Write-Error "sin entrada en Agregar o quitar programas"; exit 1 }
+          "Registrado: $($u.DisplayName) $($u.DisplayVersion)"
+          Start-Process "$d\desinstalar-ritmotron.exe" -ArgumentList '/S' -Wait
+          for ($i = 0; $i -lt 30 -and (Test-Path "$d\ritmotron.dll"); $i++) { Start-Sleep 1 }
+          if (Test-Path "$d\ritmotron.dll") { Write-Error "el desinstalador no ha borrado el plugin"; exit 1 }
+          "Instalar y desinstalar: OK"
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencias
+        run: |
+          git clone -q --depth 1 --branch "$OBS_TAG" https://github.com/obsproject/obs-studio.git deps/obs-studio
+          curl -fsSL -o qt6.tar.xz "https://github.com/obsproject/obs-deps/releases/download/$QT_DEPS/macos-deps-qt6-$QT_DEPS-universal.tar.xz"
+          mkdir -p deps/qt6 && tar -xf qt6.tar.xz -C deps/qt6
+          cd deps
+          python3 -m pip download vosk==0.3.44 --no-deps --platform macosx_10_6_universal2 --only-binary=:all: -d .
+          unzip -q vosk-0.3.44-*.whl -d whl
+          curl -fsSL -o modelo.zip "https://alphacephei.com/vosk/models/$MODEL.zip"
+          unzip -q modelo.zip
+      - name: Compilar (universal)
+        run: OBS_SRC=deps/obs-studio QT_DIR=deps/qt6 VOSK_DYLIB=deps/whl/vosk/libvosk.dyld MODEL_DIR="deps/$MODEL" scripts/build-macos.sh
+      - name: Comprobar el paquete
+        run: |
+          P=$(ls -d build/macos/Ritmotron-*-macos/ritmotron.plugin)
+          lipo -info $P/Contents/MacOS/ritmotron
+          otool -L $P/Contents/MacOS/ritmotron
+          nm -gU $P/Contents/MacOS/ritmotron | grep -E "obs_module_load|rt_dock_create|ct_guide_qt_show"
+          codesign -v "$P"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: build/macos/*.zip
