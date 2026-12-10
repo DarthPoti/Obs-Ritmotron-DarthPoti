@@ -33,7 +33,10 @@ La fase 0 demostró que el núcleo funciona (silencios, chat, recordatorios, pit
 | Prueba completa con libobs (tests/e2e.sh: voces Piper, chat simulado, PulseAudio con cascos y salida falsos) | 6/6 casos; lo emitido con RMS 0 (el pitido nunca sale); fuga y «sin comprobar» bloquean el pitido como en la fase 0 |
 | OBS 30 de verdad con interfaz (tests/obs_panel.sh, Xvfb) | Filtro puesto solo en el micro, prueba vigilando, aviso de chat, resumen guardado y abierto, OBS se cierra con Ctrl+Q entero y con «Number of memory leaks: 0» |
 | Panel a ojo (capturas) | Hablar 2-3 s después de un mensaje normal lo da por atendido; las preguntas y menciones siguen hasta 6 s de voz; el semáforo pasa a ámbar a la mitad; el aviso de pitido sin comprobar sale con audio del escritorio en «Predeterminado» y monitor concreto |
-| Windows (CI) | Ver CI más abajo |
+| Windows de verdad (CI, windows-latest) | ritmotron.dll, ritmotron-ui.dll (con el Qt de OBS 33.0.1: están rt_dock_create, rt_resumen_show, ct_guide_qt_show, ct_codepoti_menu_add...) y libvosk.dll cargan junto a la obs.dll de OBS 33.0.1. El instalador /S deja todo en C:\ProgramData\obs-studio\plugins\ritmotron (guía es/en, modelo de voz, logo), aparece en Agregar o quitar programas y el desinstalador lo borra entero |
+| macOS (CI) | Binario universal arm64 + x86_64 con el panel dentro, firma local válida |
+
+CI: ejecución 48527572854 (commit 9f1f638), los 5 trabajos en verde: linux, ui-windows, windows, windows-prueba y macos.
 
 ## Pendiente
 
