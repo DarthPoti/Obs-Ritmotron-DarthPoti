@@ -1,0 +1,34 @@
+Ritmotron by DarthPoti - resumen del directo
+
+Duración: 1 min 43 s
+Hablaste: 27 s (26 %)
+Silencios largos (20 s o más): 2
+  1. 37 s (en el 00:01:05)
+  2. 26 s (en el 00:00:06)
+
+Chat: 0 mensajes (más 0 reacciones rápidas que no cuentan)
+  Atendidos: 0 (hablando 0, diciendo su nombre 0, botón 0, por el chat 0)
+  Sin atender: 0 (preguntas, menciones o eventos: 0 de 0)
+
+Avisos: silencio 3, chat 0, recordatorios 1
+
+Voz por minuto (# mucha, + algo, . poca, _ nada):
++.
+
+
+Ritmotron by DarthPoti - stream summary
+
+Length: 1 min 43 s
+You talked: 27 s (26 %)
+Long silences (20 s or more): 2
+  1. 37 s (at 00:01:05)
+  2. 26 s (at 00:00:06)
+
+Chat: 0 messages (0 quick reactions not counted)
+  Answered: 0 (talking 0, saying their name 0, button 0, in chat 0)
+  Unanswered: 0 (questions, mentions or events: 0 of 0)
+
+Alerts: silence 3, chat 0, reminders 1
+
+Talk per minute (# lots, + some, . little, _ none):
++.
