@@ -11,7 +11,8 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 LANG_OBS=${1:-es-ES}; OUTD=${2:-/tmp/capturas}; SECS=${3:-70}
 H=$(mktemp -d /tmp/rt-obs-XXXX)
 DISP=${DISP:-:98}
-mkdir -p "$OUTD" "$H/.config/obs-studio/plugins" "$H/.config/obs-studio/basic/scenes" \
+mkdir -p "$OUTD"; OUTD="$(cd "$OUTD" && pwd)"
+mkdir -p "$H/.config/obs-studio/plugins" "$H/.config/obs-studio/basic/scenes" \
   "$H/.config/obs-studio/basic/profiles/Ritmo" "$H/.config/obs-studio/plugin_config/ritmotron"
 cp -r "$ROOT"/build/linux/Ritmotron-*-linux-x86_64/ritmotron "$H/.config/obs-studio/plugins/"
 VER=$(grep -o '"[0-9][^"]*"' "$ROOT/src/version.h" | head -1 | tr -d '"')

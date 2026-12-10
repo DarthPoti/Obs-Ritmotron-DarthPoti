@@ -8,7 +8,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT=${1:-/tmp/rt-panel}
-mkdir -p "$OUT"
+mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 export DISP=${DISP:-:98} DISPLAY=${DISP:-:98}
 pgrep -x pulseaudio >/dev/null || pulseaudio --start --exit-idle-time=-1
 (RITMOTRON_EXTRA_ENV="RITMOTRON_DEMO_FIN=30" "$ROOT/tools/guia/obs-demo.sh" es-ES "$OUT" 50 &)
