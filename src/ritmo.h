@@ -31,6 +31,7 @@ enum rt_atiende {
 	RT_AT_VOZ,    /* has dicho su nombre (modo voz) */
 	RT_AT_BOTON,  /* «Atendido» en el panel */
 	RT_AT_CHAT,   /* le has contestado por el chat (@nombre) */
+	RT_AT_LEE,    /* has leido el mensaje en voz alta */
 	RT_AT_CADUCA, /* nadie le contesto: cuenta como sin atender */
 };
 
@@ -42,8 +43,11 @@ struct rt_cfg {
 	bool avisar_chat;
 	double chat_espera_s;      /* mensaje normal sin atender tanto tiempo = aviso */
 	double chat_prio_espera_s; /* pregunta, mencion o evento */
-	double habla_atiende_s;      /* hablar esto tras un mensaje normal lo da por atendido */
-	double habla_atiende_prio_s; /* lo mismo para preguntas/menciones/eventos (sin modo voz) */
+	double habla_atiende_s;      /* > 0: hablar esto tras un mensaje normal lo da por atendido (de serie 0: no) */
+	double habla_atiende_prio_s; /* lo mismo para preguntas/menciones/eventos (de serie 0: no) */
+	bool habla_palabras; /* solo cuenta como hablar si se oyen palabras (reconocedor de voz), no tarareos ni ruidos */
+	int palabras_min;    /* palabras seguidas que hacen falta (de serie 3) */
+	bool leer_atiende;   /* leer el mensaje en voz alta lo da por atendido */
 	bool modo_voz; /* con voz, preguntas/menciones/eventos se atienden diciendo su nombre (si el modelo lo conoce) */
 	double caduca_s;   /* a partir de aqui, sin atender y fuera de la lista */
 	double pausa_chat_s; /* minimo entre dos avisos de chat */
@@ -81,6 +85,20 @@ struct rt_aviso {
 	char texto[320];
 };
 
+#define RT_OIDAS 96 /* palabras oidas recientes (para saber si lees un mensaje) */
+
+/* una palabra que ha oido el reconocedor */
+struct rt_pal {
+	char w[RT_PAL]; /* tal cual (minusculas, con tildes) */
+	double t;       /* cuando acabo de decirla (mismo reloj que el resto) */
+	double conf;    /* 0..1 (en resultados parciales, 1) */
+};
+
+struct rt_oida {
+	char fon[RT_PAL];
+	double t;
+};
+
 struct rt_tramo {
 	double inicio; /* segundos desde que empezo la vigilancia */
 	double dur;
@@ -99,6 +117,14 @@ struct rt_ritmo {
 	bool hablando;
 	double ultimo_activo;
 	double ultima_voz; /* fin del ultimo tramo de voz */
+	bool sonando;      /* el micro tiene sonido de voz (nivel), sea habla o no */
+	double inicio_sonido;
+	bool palabras_listo;  /* el reconocedor esta funcionando (si no, basta con el nivel) */
+	double confirmada;    /* ultima vez que se oyeron palabras de verdad */
+	struct rt_pal ult[8]; /* ultimas palabras de verdad (resultados finales) */
+	int n_ult;
+	struct rt_oida oidas[RT_OIDAS];
+	int n_oidas, pos_oidas;
 	double inicio_tramo;
 	double nivel_db;   /* ultimo nivel medido (panel) */
 	double umbral_actual;
@@ -165,6 +191,15 @@ void rt_audio(struct rt_ritmo *r, double t, double db, double dur);
 /* Mensaje del chat. es_evento: sub/raid/bits... Devuelve la prioridad con la
  * que se apunta o -1 si no cuenta (bot, comando, tu propio mensaje...). */
 int rt_chat(struct rt_ritmo *r, double t, const char *plat, const char *user, const char *texto, bool es_evento);
+/* el reconocedor esta (o no) funcionando: sin el, hablar = sonido en el micro */
+void rt_palabras_listo(struct rt_ritmo *r, bool listo);
+/* palabras oidas por el reconocedor libre (parcial: frase aun sin acabar, se
+ * repite entera cada vez). Confirma que hablas si hay palabras_min palabras
+ * de verdad seguidas y, con leer_atiende, atiende los mensajes que lees.
+ * Devuelve cuantos mensajes se dan por atendidos. */
+int rt_frase(struct rt_ritmo *r, double t, const struct rt_pal *p, int n, bool parcial);
+/* palabra de relleno o suelta que no cuenta como hablar (eh, mmm, una letra) */
+bool rt_es_relleno(const char *w);
 /* has dicho esta palabra (modo voz): atiende los mensajes de quien suene asi.
  * Devuelve cuantos mensajes se dan por atendidos. */
 int rt_voz_palabra(struct rt_ritmo *r, double t, const char *palabra);

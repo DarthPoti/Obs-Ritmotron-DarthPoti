@@ -1,5 +1,5 @@
 # Ritmotron by DarthPoti - compila y prueba en Windows, macOS y Linux
-# (fase 1, 1.0.0-beta.1: NO publica releases)
+# (1.0.0-beta.2: NO publica releases)
 name: Fase 1 (beta, sin publicar)
 
 on:
@@ -137,7 +137,7 @@ jobs:
             if ($h -eq [IntPtr]::Zero) { Write-Error "$d no carga: error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"; exit 1 }
             Write-Host "$d carga con OBS $env:OBS_WIN"
             if ($d -eq 'ritmotron-ui.dll') {
-              foreach ($f in 'rt_dock_create','rt_dock_show','rt_resumen_show','rt_panel_close','ct_guide_qt_show','ct_codepoti_menu_add') {
+              foreach ($f in 'rt_dock_create','rt_dock_show','rt_resumen_show','rt_cascos_show','rt_panel_close','ct_guide_qt_show','ct_codepoti_menu_add') {
                 if ([W.K]::GetProcAddress($h, $f) -eq [IntPtr]::Zero) { Write-Error "falta $f en ritmotron-ui.dll"; exit 1 }
               }
               Write-Host "ritmotron-ui.dll: panel, resumen, guia y menu CodePoti presentes"

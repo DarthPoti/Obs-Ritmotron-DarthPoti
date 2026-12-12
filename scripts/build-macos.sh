@@ -9,7 +9,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 : "${OBS_SRC:?Indica OBS_SRC (codigo de OBS Studio)}"
-VERSION=${VERSION:-1.0.0-beta.1}
+VERSION=${VERSION:-1.0.0-beta.2}
 OUT="$ROOT/build/macos"
 NAME="Ritmotron-$VERSION-macos"
 BUNDLE="$OUT/$NAME/ritmotron.plugin"

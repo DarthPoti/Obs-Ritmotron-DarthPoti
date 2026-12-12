@@ -3,11 +3,14 @@
  * Copyright (C) 2026 DarthPoti
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Una fuente de audio privada (no sale en ninguna lista) que suena con
- * «Solo monitorizar»: OBS la manda al dispositivo de monitorización
- * (Ajustes › Audio › Avanzado) y la quita de la mezcla que se emite o se
- * graba. Para que OBS procese su audio tiene que estar en un canal de salida
- * (se busca uno libre empezando por el 63).
+ * Una fuente de audio propia, «Ritmotron · Avisos», que sale en el
+ * Mezclador de audio de OBS como cualquier otra (beta 2: en la beta 1 era
+ * privada y no se veia). De serie va en «Solo monitorizar»: OBS la manda al
+ * dispositivo de monitorización (Ajustes › Audio › Avanzado) y la quita de la
+ * mezcla que se emite o se graba. Lo que cambies en el mezclador (volumen,
+ * silencio, monitorización) se guarda en fuente-avisos.json y se recupera al
+ * abrir OBS. Para que OBS procese su audio tiene que estar en un canal de
+ * salida (se busca uno libre empezando por el 63).
  *
  * Ojo, comprobado en la fase 0: si una fuente de «Audio del escritorio»
  * captura ese mismo dispositivo, el pitido entraria en el directo por ella
@@ -25,6 +28,7 @@
 #include <math.h>
 #include <string.h>
 #include "pitido.h"
+#include "atomico.h"
 
 #define RATE 48000
 #define BLOQUE 480 /* 10 ms */
@@ -54,7 +58,13 @@ static struct {
 	int prueba; /* -1 sin probar, RT_PITIDO_OK o RT_PITIDO_FUGA */
 	char prueba_firma[1024]; /* dispositivos con los que se probo */
 	char fuga_texto[256];
-} P = {.canal = -1, .volumen = 0.5f, .prueba = -1};
+	bool forzar;  /* «Que suene igualmente» aunque se cuele */
+	volatile long soltada; /* OBS esta vaciando la coleccion o cerrando: no se crea otra */
+	bool cargado; /* fuente-avisos.json leido */
+	int mon_guardado; /* -1 = nunca cambiado */
+	float vol_guardado;
+	bool mute_guardado;
+} P = {.canal = -1, .volumen = 0.5f, .prueba = -1, .mon_guardado = -1, .vol_guardado = 1.0f};
 
 struct pit_src {
 	obs_source_t *src;
@@ -67,7 +77,7 @@ struct pit_src {
 static const char *pit_name(void *u)
 {
 	(void)u;
-	return "Ritmotron (pitido)";
+	return obs_module_text("Fuente.Avisos");
 }
 
 static void *pit_thread(void *d)
@@ -143,23 +153,137 @@ void rt_pitido_iniciar(void)
 	}
 }
 
-/* crea la fuente y la pone en un canal libre (se puede llamar varias veces) */
+/* ---------- lo que el usuario cambia en el mezclador ---------- */
+
+static void guarda_json(void)
+{
+	char *p = obs_module_config_path("fuente-avisos.json");
+	if (!p)
+		return;
+	char *dir = obs_module_config_path("");
+	if (dir) {
+		os_mkdirs(dir);
+		bfree(dir);
+	}
+	obs_data_t *d = obs_data_create();
+	obs_data_set_int(d, "monitorizacion", P.mon_guardado);
+	obs_data_set_double(d, "volumen", P.vol_guardado);
+	obs_data_set_bool(d, "silenciada", P.mute_guardado);
+	obs_data_set_int(d, "prueba", P.prueba);
+	obs_data_set_string(d, "prueba_firma", P.prueba_firma);
+	obs_data_set_string(d, "fuga", P.fuga_texto);
+	obs_data_save_json_safe(d, p, "tmp", "bak");
+	obs_data_release(d);
+	bfree(p);
+}
+
+static void carga_json(void)
+{
+	if (P.cargado)
+		return;
+	P.cargado = true;
+	char *p = obs_module_config_path("fuente-avisos.json");
+	obs_data_t *d = p ? obs_data_create_from_json_file_safe(p, "bak") : NULL;
+	bfree(p);
+	if (!d)
+		return;
+	obs_data_set_default_int(d, "monitorizacion", -1);
+	obs_data_set_default_double(d, "volumen", 1.0);
+	obs_data_set_default_int(d, "prueba", -1);
+	P.mon_guardado = (int)obs_data_get_int(d, "monitorizacion");
+	P.vol_guardado = (float)obs_data_get_double(d, "volumen");
+	P.mute_guardado = obs_data_get_bool(d, "silenciada");
+	P.prueba = (int)obs_data_get_int(d, "prueba");
+	snprintf(P.prueba_firma, sizeof(P.prueba_firma), "%s", obs_data_get_string(d, "prueba_firma"));
+	snprintf(P.fuga_texto, sizeof(P.fuga_texto), "%s", obs_data_get_string(d, "fuga"));
+	obs_data_release(d);
+}
+
+static void al_cambiar(void *data, calldata_t *cd)
+{
+	(void)data;
+	obs_source_t *src = calldata_ptr(cd, "source");
+	if (!src || src != P.fuente)
+		return;
+	P.mon_guardado = (int)obs_source_get_monitoring_type(src);
+	P.vol_guardado = obs_source_get_volume(src);
+	P.mute_guardado = obs_source_muted(src);
+	guarda_json();
+}
+
+static void conecta(obs_source_t *src, bool on)
+{
+	signal_handler_t *sh = obs_source_get_signal_handler(src);
+	const char *sig[] = {"audio_monitoring", "volume", "mute"};
+	for (int i = 0; i < 3; i++) {
+		if (on)
+			signal_handler_connect(sh, sig[i], al_cambiar, NULL);
+		else
+			signal_handler_disconnect(sh, sig[i], al_cambiar, NULL);
+	}
+}
+
+static void suelta_fuente(void)
+{
+	if (!P.fuente)
+		return;
+	if (P.canal >= 0) {
+		obs_source_t *c = obs_get_output_source(P.canal);
+		if (c == P.fuente)
+			obs_set_output_source(P.canal, NULL);
+		obs_source_release(c);
+		P.canal = -1;
+	}
+	conecta(P.fuente, false);
+	obs_source_release(P.fuente);
+	P.fuente = NULL;
+}
+
+static bool busca_mia(void *data, obs_source_t *src)
+{
+	obs_source_t **out = data;
+	if (strcmp(obs_source_get_id(src), "ritmotron_pitido") == 0 && !obs_source_removed(src)) {
+		*out = obs_source_get_ref(src);
+		return false;
+	}
+	return true;
+}
+
+/* crea (o recupera) la fuente y la pone en un canal libre (se puede llamar
+ * varias veces; desde cualquier hilo) */
 static bool asegura_fuente(void)
 {
+	carga_json();
+	if (rt_atomico_leer(&P.soltada))
+		return false;
+	/* OBS quita todas las fuentes al cambiar de coleccion de escenas o al salir */
+	if (P.fuente && obs_source_removed(P.fuente))
+		suelta_fuente();
 	if (P.fuente && P.canal >= 0) {
 		obs_source_t *c = obs_get_output_source(P.canal);
 		bool sigue = c == P.fuente;
 		obs_source_release(c);
 		if (sigue)
 			return true;
-		/* OBS vacia los canales al cambiar de coleccion de escenas o al salir */
 		P.canal = -1;
 	}
 	if (!P.fuente) {
-		P.fuente = obs_source_create_private("ritmotron_pitido", "Ritmotron (pitido)", NULL);
-		if (!P.fuente)
+		obs_source_t *s = NULL;
+		obs_enum_sources(busca_mia, &s); /* la guardo OBS en la coleccion de escenas */
+		bool nueva = s == NULL;
+		if (nueva)
+			s = obs_source_create("ritmotron_pitido", obs_module_text("Fuente.Avisos"), NULL, NULL);
+		if (!s)
 			return false;
-		obs_source_set_monitoring_type(P.fuente, OBS_MONITORING_TYPE_MONITOR_ONLY);
+		P.fuente = s;
+		if (nueva) {
+			enum obs_monitoring_type mt = P.mon_guardado >= 0 ? (enum obs_monitoring_type)P.mon_guardado
+									 : OBS_MONITORING_TYPE_MONITOR_ONLY;
+			obs_source_set_monitoring_type(s, mt);
+			obs_source_set_volume(s, P.vol_guardado);
+			obs_source_set_muted(s, P.mute_guardado);
+		}
+		conecta(s, true);
 	}
 	for (int ch = MAX_CHANNELS - 1; ch >= 8; ch--) {
 		obs_source_t *c = obs_get_output_source(ch);
@@ -168,11 +292,50 @@ static bool asegura_fuente(void)
 		if (libre) {
 			obs_set_output_source(ch, P.fuente);
 			P.canal = ch;
+			blog(LOG_INFO, "[Ritmotron] fuente «%s» en el mezclador (canal %d, %s)", obs_source_get_name(P.fuente),
+			     ch,
+			     obs_source_get_monitoring_type(P.fuente) == OBS_MONITORING_TYPE_MONITOR_ONLY
+				     ? "solo monitorizar"
+			     : obs_source_get_monitoring_type(P.fuente) == OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT
+				     ? "monitorizar y emitir"
+				     : "sin monitorizar");
 			return true;
 		}
 	}
-	blog(LOG_WARNING, "[Ritmotron] no hay canal de salida libre para el pitido");
+	blog(LOG_WARNING, "[Ritmotron] no hay canal de salida libre para la fuente de avisos");
 	return false;
+}
+
+void rt_pitido_preparar(void)
+{
+	if (!P.iniciado)
+		return;
+	(void)rt_atomico_poner(&P.soltada, 0);
+	asegura_fuente();
+}
+
+/* OBS va a vaciar la coleccion de escenas (cambio de coleccion o salir): se
+ * suelta la fuente para que la quite con las demas */
+void rt_pitido_soltar(void)
+{
+	if (!P.iniciado)
+		return;
+	(void)rt_atomico_poner(&P.soltada, 1);
+	for (int i = 0; i < 40 && P.probando; i++)
+		os_sleep_ms(50);
+	suelta_fuente();
+}
+
+void rt_pitido_forzar(bool on)
+{
+	P.forzar = on;
+}
+
+int rt_pitido_monitorizacion(void)
+{
+	if (!P.fuente)
+		return P.mon_guardado >= 0 ? P.mon_guardado : OBS_MONITORING_TYPE_MONITOR_ONLY;
+	return (int)obs_source_get_monitoring_type(P.fuente);
 }
 
 void rt_pitido_liberar(void)
@@ -182,17 +345,7 @@ void rt_pitido_liberar(void)
 	/* una prueba en marcha usa la fuente: se espera (dura ~1 s) */
 	for (int i = 0; i < 40 && P.probando; i++)
 		os_sleep_ms(50);
-	if (P.canal >= 0) {
-		obs_source_t *c = obs_get_output_source(P.canal);
-		if (c == P.fuente)
-			obs_set_output_source(P.canal, NULL);
-		obs_source_release(c);
-		P.canal = -1;
-	}
-	if (P.fuente) {
-		obs_source_release(P.fuente);
-		P.fuente = NULL;
-	}
+	suelta_fuente();
 	pthread_mutex_lock(&P.mtx);
 	bfree(P.muestras);
 	P.muestras = NULL;
@@ -357,6 +510,8 @@ void rt_pitido_olvidar_prueba(void)
 	P.fuga_texto[0] = 0;
 }
 
+static void *probar_hilo(void *d);
+
 void rt_pitido_volumen(float v)
 {
 	P.volumen = v < 0 ? 0 : v > 1 ? 1 : v;
@@ -366,8 +521,20 @@ bool rt_pitido_sonar(int tipo)
 {
 	if (!P.iniciado || P.probando)
 		return false;
+	carga_json();
 	char f[256];
 	int st = rt_pitido_comprobar(f, sizeof(f));
+	if (st == RT_PITIDO_DUDA && !rt_en_directo()) {
+		/* sin emitir ni grabar se puede probar ahora mismo (tono suave de 0,6 s
+		 * en tus cascos) y saber si se colaria */
+		blog(LOG_INFO, "[Ritmotron] pitido sin comprobar: se prueba ahora (sin emitir)");
+		st = rt_pitido_probar(f, sizeof(f));
+	}
+	if (st != RT_PITIDO_OK && P.forzar) {
+		blog(LOG_WARNING, "[Ritmotron] pitido: suena igualmente (elegido en los ajustes) aunque %s «%s»",
+		     st == RT_PITIDO_FUGA ? "se colaría en el directo por" : "no se sabe si lo captaría", f);
+		st = RT_PITIDO_OK;
+	}
 	if (st == RT_PITIDO_FUGA) {
 		blog(LOG_WARNING, "[Ritmotron] pitido no: se oiría en el directo por «%s» (aviso solo en el panel)", f);
 		return false;
@@ -380,8 +547,40 @@ bool rt_pitido_sonar(int tipo)
 	}
 	if (!asegura_fuente())
 		return false;
+	if (obs_source_muted(P.fuente) || obs_source_get_monitoring_type(P.fuente) == OBS_MONITORING_TYPE_NONE)
+		blog(LOG_WARNING, "[Ritmotron] la fuente «%s» está %s: el pitido no se oirá",
+		     obs_source_get_name(P.fuente), obs_source_muted(P.fuente) ? "silenciada en el mezclador"
+										 : "sin monitorización");
 	suena(tipo);
 	return true;
+}
+
+/* sin emitir y sin saber si se colaria: prueba sola (al abrir OBS o al
+ * empezar una prueba); el resultado se guarda y vale mientras no cambien los
+ * dispositivos */
+void rt_pitido_auto_probar(void)
+{
+	if (!P.iniciado || P.probando || rt_en_directo())
+		return;
+	carga_json();
+	if (rt_pitido_comprobar(NULL, 0) == RT_PITIDO_DUDA)
+		rt_pitido_probar_en_hilo();
+}
+
+static void *auto_hilo(void *d)
+{
+	(void)d;
+	os_set_thread_name("ritmotron-auto-pitido");
+	os_sleep_ms(4000); /* que OBS acabe de abrir los dispositivos */
+	rt_pitido_auto_probar();
+	return NULL;
+}
+
+void rt_pitido_auto_probar_luego(void)
+{
+	pthread_t th;
+	if (pthread_create(&th, NULL, auto_hilo, NULL) == 0)
+		pthread_detach(th);
 }
 
 /* ---------- prueba con sonido ---------- */
@@ -479,6 +678,7 @@ int rt_pitido_probar(char *texto, size_t texto_size)
 	dstr_free(&firma);
 	snprintf(P.fuga_texto, sizeof(P.fuga_texto), "%s", quien);
 	P.probando = false;
+	guarda_json();
 	if (texto && texto_size)
 		snprintf(texto, texto_size, "%s", quien);
 	return estado;

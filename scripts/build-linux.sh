@@ -8,7 +8,7 @@
 # Sin VOSK_DIR/MODEL_DIR el plugin funciona igual, sin modo voz.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION=${VERSION:-1.0.0-beta.1}
+VERSION=${VERSION:-1.0.0-beta.2}
 OBS_INC=${OBS_INC:-/usr/include/obs}
 OUT="$ROOT/build/linux"
 NAME="Ritmotron-$VERSION-linux-x86_64"

@@ -9,9 +9,12 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 LANG_OBS=${1:-es-ES}; OUTD=${2:-/tmp/capturas}; SECS=${3:-70}
-H=$(mktemp -d /tmp/rt-obs-XXXX)
+# RT_HOME=carpeta de una ejecucion anterior: vuelve a abrir OBS con esa misma
+# configuracion (para probar que todo se recuerda al reiniciar)
+H=${RT_HOME:-$(mktemp -d /tmp/rt-obs-XXXX)}
 DISP=${DISP:-:98}
 mkdir -p "$OUTD"; OUTD="$(cd "$OUTD" && pwd)"
+if [ -z "${RT_HOME:-}" ]; then
 mkdir -p "$H/.config/obs-studio/plugins" "$H/.config/obs-studio/basic/scenes" \
   "$H/.config/obs-studio/basic/profiles/Ritmo" "$H/.config/obs-studio/plugin_config/ritmotron"
 cp -r "$ROOT"/build/linux/Ritmotron-*-linux-x86_64/ritmotron "$H/.config/obs-studio/plugins/"
@@ -43,6 +46,7 @@ cat > "$H/.config/obs-studio/basic/scenes/Ritmo.json" <<JSON
  "scene_order":[{"name":"$ESC"}],
  "sources":[{"id":"scene","versioned_id":"scene","name":"$ESC","settings":{"items":[],"id_counter":0}}]}
 JSON
+fi
 pactl list short sinks | grep -q "^[0-9]*\smicro\s" || pactl load-module module-null-sink sink_name=micro sink_properties=device.description=Micro >/dev/null
 pgrep -f "Xvfb $DISP" >/dev/null || { Xvfb $DISP -screen 0 1600x900x24 >/dev/null 2>&1 & sleep 2; }
 [ -n "${RESUMEN_DEMO:-}" ] && { mkdir -p "$H/.config/obs-studio/plugin_config/ritmotron/resumenes"; \
@@ -56,4 +60,4 @@ HOME="$H" XDG_CONFIG_HOME="$H/.config" DISPLAY=$DISP RITMOTRON_DEMO=1 RITMOTRON_
 OBSPID=$!
 echo "$H" > "$OUTD/home.txt"
 wait $OBSPID || true
-cp "$H"/.config/obs-studio/logs/*.txt "$OUTD/obs.log" 2>/dev/null || true
+cp "$(ls -t "$H"/.config/obs-studio/logs/*.txt | head -1)" "$OUTD/obs.log" 2>/dev/null || true

@@ -47,7 +47,7 @@ for l in ('es', 'en'):
         c = lienzo(); pone(c, portada, (20, 18, W - 20, H - 22)); acabar(c).save(f'{out}/{n}.png')
     c = lienzo(); pone(c, cap('filtros'), (20, 18, W - 20, H - 22)); acabar(c).save(f'{out}/paso-2.png')
     varias([cap('panel-hablando'), cap('panel-callado')]).save(f'{out}/paso-3.png')
-    varias([cap('panel-pitido')]).save(f'{out}/paso-4.png')
+    varias([cap('panel-pitido'), cap('cascos')]).save(f'{out}/paso-4.png')
     # chat: la parte de abajo del panel, mas grande
     p = cap('panel-hablando')
     varias([p.crop((0, int(p.height * 0.42), p.width, int(p.height * 0.92)))]).save(f'{out}/paso-5.png')

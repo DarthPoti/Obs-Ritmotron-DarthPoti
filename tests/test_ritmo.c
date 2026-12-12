@@ -72,6 +72,24 @@ static void habla(struct rt_ritmo *r, double seg)
 	}
 }
 
+/* el reconocedor oye una frase (resultado final): palabras cada 0,3 s que acaban ahora */
+static int dice(struct rt_ritmo *r, const char *frase)
+{
+	struct rt_pal p[32];
+	int n = 0;
+	char copia[512];
+	snprintf(copia, sizeof(copia), "%s", frase);
+	char *save = NULL;
+	for (char *w = strtok_r(copia, " ", &save); w && n < 32; w = strtok_r(NULL, " ", &save)) {
+		snprintf(p[n].w, sizeof(p[n].w), "%s", w);
+		p[n].conf = 0.9;
+		n++;
+	}
+	for (int i = 0; i < n; i++)
+		p[i].t = T - 0.3 * (n - 1 - i);
+	return rt_frase(r, T, p, n, false);
+}
+
 static void prueba_texto(void)
 {
 	struct rt_ritmo r;
@@ -138,8 +156,14 @@ static void prueba_voz(void)
 	antes = r.habla_total;
 	audio(&r, 2, -35);
 	COMPRUEBA(r.habla_total - antes < 0.1, "manual: -35 por debajo de -30");
-	audio(&r, 2, -25);
+	audio(&r, 3, -25);
 	COMPRUEBA(r.habla_total - antes > 1.5, "manual: -25 por encima de -30");
+	/* sin reconocedor: un sonido de menos de 1,2 s («mmm», «eh») no es hablar */
+	audio(&r, 2, -62);
+	antes = r.habla_total;
+	audio(&r, 0.8, -25);
+	audio(&r, 2, -62);
+	COMPRUEBA(r.habla_total - antes < 0.01, "un «mmm» de 0,8 s no cuenta (%.2f s)", r.habla_total - antes);
 	rt_free(&r);
 }
 
@@ -199,7 +223,9 @@ static void prueba_chat(void)
 	COMPRUEBA(rt_chat(&r, T, "twitch", "DarthPoti", "gracias!", false) == -1, "el propio streamer");
 	COMPRUEBA(r.n_msgs == 1, "un pendiente (%zu)", r.n_msgs);
 	habla(&r, 3);
-	COMPRUEBA(r.n_msgs == 0 && r.at[RT_AT_HABLA] == 1, "hablar 2,5 s lo atiende");
+	COMPRUEBA(r.n_msgs == 1 && r.at[RT_AT_HABLA] == 0, "hablar ya no lo atiende (%zu)", r.n_msgs);
+	COMPRUEBA(dice(&r, "vale luna dice buenas a todos") == 1 && r.n_msgs == 0 && r.at[RT_AT_LEE] == 1,
+		  "leerlo en voz alta lo atiende (%zu)", r.n_msgs);
 
 	/* callado: aviso a los 45 s */
 	audio(&r, 1, -62);
@@ -223,13 +249,21 @@ static void prueba_chat(void)
 	/* contestar por el chat con @ */
 	rt_chat(&r, T, "youtube", "DarthPoti", "@Laura 800 dpi", false);
 	COMPRUEBA(r.at[RT_AT_CHAT] == 1, "contestada por el chat");
-	/* pregunta sin modo voz: 6 s de voz */
+	/* pregunta: hablar de otra cosa no la atiende */
 	rt_chat(&r, T, "twitch", "MarioPro", "cómo has hecho eso", false);
-	habla(&r, 3);
-	COMPRUEBA(r.at[RT_AT_HABLA] == 2, "ToniFPS atendido al hablar (%d)", r.at[RT_AT_HABLA]);
-	COMPRUEBA(r.n_msgs == 1, "la pregunta sigue pendiente (%zu)", r.n_msgs);
-	habla(&r, 4);
-	COMPRUEBA(r.n_msgs == 0, "con 6 s de voz se da por contestada");
+	habla(&r, 8);
+	dice(&r, "eso lo he hecho mil veces en esta partida");
+	COMPRUEBA(r.n_msgs == 2 && r.at[RT_AT_HABLA] == 0, "hablando de otra cosa siguen pendientes (%zu)", r.n_msgs);
+	COMPRUEBA(rt_atender(&r, T, "ToniFPS") == 1 && r.n_msgs == 1, "botón ✓ de una persona");
+	COMPRUEBA(dice(&r, "mario pregunta cómo has hecho eso pues") == 1 && r.n_msgs == 0,
+		  "leerla la da por contestada (%zu)", r.n_msgs);
+	/* sin la opción de leer, leer no atiende */
+	r.cfg.leer_atiende = false;
+	rt_chat(&r, T, "twitch", "Ana", "qué juego es este", false);
+	dice(&r, "ana pregunta qué juego es este");
+	COMPRUEBA(r.n_msgs == 1, "opción de leer apagada (%zu)", r.n_msgs);
+	rt_atender(&r, T, NULL);
+	r.cfg.leer_atiende = true;
 
 	/* modo voz: hay que decir su nombre */
 	r.cfg.modo_voz = true;
@@ -254,7 +288,7 @@ static void prueba_chat(void)
 	rt_terminar(&r, T);
 	char *txt = rt_resumen_txt(&r, false);
 	COMPRUEBA(strstr(txt, "RaiderX (twitch): RaiderX hace raid") != NULL, "resumen con el raid:\n%s", txt);
-	COMPRUEBA(strstr(txt, "Atendidos: 6") != NULL, "resumen atendidos:\n%s", txt);
+	COMPRUEBA(strstr(txt, "Atendidos: 7") != NULL && strstr(txt, "voz alta 2") != NULL, "resumen atendidos:\n%s", txt);
 	printf("\n--- resumen de ejemplo ---\n%s--------------------------\n\n", txt);
 	free(txt);
 	char *csv = rt_resumen_csv(&r);
@@ -263,6 +297,64 @@ static void prueba_chat(void)
 		lineas += *c == '\n';
 	COMPRUEBA(lineas == r.min_n + 1 && r.min_n >= 7, "csv: %d líneas, %d minutos", lineas, r.min_n);
 	free(csv);
+	rt_free(&r);
+}
+
+/* hablar de verdad: con el reconocedor, solo cuentan las palabras */
+static void prueba_palabras(void)
+{
+	struct rt_ritmo r;
+	rt_init(&r);
+	reset_avisos();
+	rt_palabras_listo(&r, true);
+	COMPRUEBA(rt_es_relleno("eh") && rt_es_relleno("mmmm") && rt_es_relleno("w") && rt_es_relleno("[unk]") &&
+			  !rt_es_relleno("y") && !rt_es_relleno("hola"),
+		  "relleno");
+	rt_empezar(&r, T);
+	/* tararear 80 s (sonido de voz sin palabras): cuenta como silencio */
+	habla(&r, 80);
+	COMPRUEBA(n_av[RT_AV_SILENCIO] == 1, "tararear no es hablar: aviso (%d)", n_av[RT_AV_SILENCIO]);
+	/* «eh... mmm... eh» o letras sueltas tampoco */
+	dice(&r, "eh mmm eh");
+	dice(&r, "w w w w w");
+	dice(&r, "eh eh eh");
+	COMPRUEBA(!r.hablando && r.habla_total < 0.01, "relleno no es hablar (%.2f)", r.habla_total);
+	/* tres palabras de verdad sí, y mientras sigas hablando sigue contando */
+	habla(&r, 1);
+	dice(&r, "vale estoy aquí");
+	COMPRUEBA(r.hablando, "tres palabras = hablando");
+	habla(&r, 3);
+	dice(&r, "perdonad estaba mirando el mapa");
+	habla(&r, 2);
+	double sil = T;
+	audio(&r, 70, -62);
+	COMPRUEBA(n_av[RT_AV_SILENCIO] == 1, "hablar reinicia la cuenta (%d)", n_av[RT_AV_SILENCIO]);
+	audio(&r, 7, -62);
+	COMPRUEBA(n_av[RT_AV_SILENCIO] == 2, "y vuelve a avisar a los 75 s (%d, %.1f)", n_av[RT_AV_SILENCIO],
+		  t_ultimo[RT_AV_SILENCIO] - sil);
+	/* frase corta ya acabada (el reconocedor va con retraso): tambien vale */
+	audio(&r, 1, -62);
+	dice(&r, "uso ochocientos de sensibilidad");
+	COMPRUEBA(T - r.silencio_desde < 0.01 && !r.hablando, "frase con retraso reinicia el silencio (%.1f)",
+		  T - r.silencio_desde);
+	/* despues de hablar, 20 s tarareando: deja de contar a los 6 s sin palabras */
+	habla(&r, 1);
+	dice(&r, "venga vamos allá");
+	double confirmada = T;
+	habla(&r, 20);
+	COMPRUEBA(!r.hablando && r.silencio_desde - confirmada < 0.5, "tararear tras hablar no cuenta (%.1f)",
+		  r.silencio_desde - confirmada);
+	/* resultado parcial (frase larga aun sin acabar) */
+	struct rt_pal p[4] = {{"hoy", 0, 1}, {"vamos", 0, 1}, {"a", 0, 1}, {"jugar", 0, 1}};
+	audio(&r, 3, -62);
+	rt_frase(&r, T, p, 4, true);
+	COMPRUEBA(T - r.silencio_desde < 0.01, "parcial con 4 palabras vale");
+	/* sin reconocedor vuelve a bastar el sonido */
+	rt_palabras_listo(&r, false);
+	audio(&r, 5, -62);
+	double antes = r.habla_total;
+	habla(&r, 5);
+	COMPRUEBA(r.habla_total - antes > 2.5, "sin reconocedor basta el sonido (%.2f)", r.habla_total - antes);
 	rt_free(&r);
 }
 
@@ -324,6 +416,7 @@ int main(void)
 	prueba_voz();
 	prueba_silencio();
 	prueba_chat();
+	prueba_palabras();
 	prueba_recordatorios();
 	prueba_ingles();
 	printf("%d de %d pruebas OK\n", ok, ok + fallos);

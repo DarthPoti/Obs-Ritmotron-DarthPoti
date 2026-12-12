@@ -12,6 +12,7 @@ struct rt_qt_fns {
 	ct_codepoti_menu_check_fn menu_check;
 	ct_codepoti_menu_remove_fn menu_remove;
 	rt_resumen_show_fn resumen_show;
+	rt_cascos_show_fn cascos_show;
 	rt_panel_close_fn panel_close;
 	rt_dock_create_fn dock_create;
 	rt_dock_show_fn dock_show;
@@ -25,6 +26,8 @@ const struct rt_qt_fns *rt_qt(void);
 
 /* Abre la ventana del resumen (hilo de la interfaz). false si no hay Qt. */
 bool rt_qt_resumen_show(int i);
+/* Ventana «Como oir los avisos solo en tus cascos» (hilo de la interfaz) */
+bool rt_qt_cascos_show(void);
 /* Paneles › Ritmotron (una vez, hilo de la interfaz) */
 void rt_qt_dock_add(void);
 void rt_qt_dock_show(void);

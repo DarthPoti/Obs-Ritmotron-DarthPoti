@@ -49,6 +49,7 @@ void rt_qt_init(void)
 			LOAD(menu_check, ct_codepoti_menu_check_fn, "ct_codepoti_menu_check");
 			LOAD(menu_remove, ct_codepoti_menu_remove_fn, "ct_codepoti_menu_remove");
 			LOAD(resumen_show, rt_resumen_show_fn, "rt_resumen_show");
+			LOAD(cascos_show, rt_cascos_show_fn, "rt_cascos_show");
 			LOAD(panel_close, rt_panel_close_fn, "rt_panel_close");
 			LOAD(dock_create, rt_dock_create_fn, "rt_dock_create");
 			LOAD(dock_show, rt_dock_show_fn, "rt_dock_show");
@@ -68,6 +69,7 @@ void rt_qt_init(void)
 	fns.menu_check = ct_codepoti_menu_check;
 	fns.menu_remove = ct_codepoti_menu_remove;
 	fns.resumen_show = rt_resumen_show;
+	fns.cascos_show = rt_cascos_show;
 	fns.panel_close = rt_panel_close;
 	fns.dock_create = rt_dock_create;
 	fns.dock_show = rt_dock_show;
@@ -84,6 +86,13 @@ bool rt_qt_resumen_show(int i)
 	if (!fns.resumen_show || !obs_frontend_get_main_window())
 		return false;
 	return fns.resumen_show(RT_UI_ABI, rt_core_api_get(), i) != 0;
+}
+
+bool rt_qt_cascos_show(void)
+{
+	if (!fns.cascos_show || !obs_frontend_get_main_window())
+		return false;
+	return fns.cascos_show(RT_UI_ABI, rt_core_api_get()) != 0;
 }
 
 static bool dock_added = false;

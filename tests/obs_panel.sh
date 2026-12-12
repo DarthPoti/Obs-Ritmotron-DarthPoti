@@ -29,6 +29,10 @@ mira() { if grep -q "$1" "$L"; then echo "OK   $2"; else echo "FALLO $2"; fallos
 mira "filtro añadido al micro" "el plugin se pone solo en el micro"
 mira "vigilando el ritmo (prueba)" "la prueba empieza a vigilar"
 mira "AVISO (chat" "aviso de mensajes sin atender"
+mira "en el mezclador (canal" "fuente «Ritmotron · Avisos» en el mezclador de audio"
+if [ -d "$(ls -d "$ROOT"/build/linux/Ritmotron-*-linux-x86_64/ritmotron/data/modelo-es 2>/dev/null | head -1)" ]; then
+  mira "hablar = palabras de verdad" "reconocedor de palabras en marcha"
+fi
 mira "RESUMEN DEL DIRECTO guardado" "resumen guardado al acabar la prueba"
 mira "Number of memory leaks: 0" "OBS se cierra entero y sin fugas de memoria"
 if grep -qi "crash\|segmentation" "$L" "$OUT/obs-stdout.log"; then echo "FALLO OBS se ha cerrado de golpe"; fallos=$((fallos + 1)); fi

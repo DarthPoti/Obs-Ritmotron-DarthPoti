@@ -23,14 +23,14 @@ caso() { # nombre, modo, voz, [variables...]
   local n=$1 modo=$2 voz=$3; shift 3
   echo "== $n"
   if env "$@" timeout 200 xvfb-run -a "$W/harness" "$P/bin/64bit/ritmotron.so" "$P/data" "$ROOT/tests/voz/$voz" "$modo" > "$W/log" 2>&1; then
-    grep -E "AVISO|nombrado|PRUEBA|mezcla|estado del pitido|silencios a|chat a|recordatorio a|modo voz:|bloqueados|aviso de la" "$W/log"; echo "OK"
+    grep -E "AVISO|nombrado|leído|PRUEBA|mezcla|estado del pitido|silencios a|chat a|recordatorio a|modo voz:|bloqueados|aviso de la|reconocedor|leídos|va cargado" "$W/log"; echo "OK"
   else
     cat "$W/log"; echo "FALLO: $n"; fallos=$((fallos+1))
   fi
 }
 # 1) linea de tiempo completa con modo voz; se graba lo que llega a los cascos
 parec -d cascos.monitor --format=s16le --rate=16000 --channels=1 > "$W/cascos.raw" & REC=$!
-caso "directo simulado, voz España, modo voz" normal davefx RT_MONITOR=cascos RT_MODELO="$P/data/modelo-es"
+caso "directo simulado, voz España, modo voz" normal davefx RT_MONITOR=cascos RT_MODELO="$P/data/modelo-es" RT_MODO_VOZ=1
 kill $REC 2>/dev/null; wait $REC 2>/dev/null
 python3 - "$W/cascos.raw" <<'PY' || fallos=$((fallos+1))
 import array, math, sys
@@ -44,8 +44,10 @@ for b in bloques:
 print(f"en los cascos: {pitidos} pitidos en {len(a)/16000:.0f} s")
 sys.exit(0 if pitidos >= 4 else 1)
 PY
-caso "directo simulado, voz México, modo voz" normal claude RT_MONITOR=cascos RT_MODELO="$P/data/modelo-es"
-caso "directo simulado, voz México, sin modo voz" normal claude RT_MONITOR=cascos
+caso "directo simulado, voz México, modo voz" normal claude RT_MONITOR=cascos RT_MODELO="$P/data/modelo-es" RT_MODO_VOZ=1
+caso "directo simulado, voz México, palabras y lectura sin modo voz" normal claude RT_MONITOR=cascos RT_MODELO="$P/data/modelo-es"
+caso "tarareos, silbidos y toses: no es hablar" tarareo tarareo RT_MONITOR=cascos RT_MODELO="$P/data/modelo-es"
+caso "sin modelo de voz (basta el sonido)" normal claude RT_MONITOR=cascos
 if [ -n "${RT_PULSE_PLUGIN:-}" ]; then
   caso "audio del escritorio captura los cascos: no suena" fuga davefx RT_MONITOR=cascos
   caso "monitorización predeterminada: no suena hasta probar y la prueba ve la fuga" duda davefx

@@ -49,6 +49,7 @@ struct ritmotron {
 	char ultimo_resumen[512];
 	bool prueba_manual; /* «Empezar prueba» del boton */
 	bool resumen_auto;
+	bool pitido_forzar;
 	/* fin mtx */
 
 	/* conexiones propias de chat */
@@ -263,8 +264,32 @@ static void voz_marcar(void *ctx, bool (*conoce)(void *, const char *), void *mo
 	pthread_mutex_unlock(&rt->mtx);
 }
 
-static void actualiza_voz(struct ritmotron *rt, bool quiero, const char *modelo)
+static void voz_frase(void *ctx, const struct rt_voz_pal *p, int n, bool parcial)
 {
+	struct ritmotron *rt = ctx;
+	struct rt_pal q[48];
+	if (n > 48)
+		n = 48;
+	for (int i = 0; i < n; i++) {
+		snprintf(q[i].w, sizeof(q[i].w), "%s", p[i].w);
+		q[i].conf = p[i].conf;
+		q[i].t = p[i].t;
+	}
+	pthread_mutex_lock(&rt->mtx);
+	bool antes = rt->r.hablando;
+	double conf_antes = rt->r.confirmada;
+	int hechos = rt_frase(&rt->r, now_s(), q, n, parcial);
+	bool confirma = rt->r.confirmada > conf_antes && !antes;
+	pthread_mutex_unlock(&rt->mtx);
+	if (hechos)
+		blog(LOG_INFO, "[Ritmotron] has leído en voz alta %d mensaje(s) del chat: atendido(s)", hechos);
+	if (confirma && getenv("RITMOTRON_DEBUG"))
+		blog(LOG_INFO, "[Ritmotron] palabras de verdad: hablas");
+}
+
+static void actualiza_voz(struct ritmotron *rt, bool nombres, bool libre, const char *modelo)
+{
+	bool quiero = nombres || libre;
 	bool cambia = !rt->voz_modelo || strcmp(rt->voz_modelo, modelo ? modelo : "") != 0;
 	struct rt_voz *vieja = NULL;
 	pthread_mutex_lock(&rt->voz_mtx);
@@ -281,11 +306,14 @@ static void actualiza_voz(struct ritmotron *rt, bool quiero, const char *modelo)
 		bool hay = rt->voz != NULL;
 		pthread_mutex_unlock(&rt->voz_mtx);
 		if (!hay) {
-			struct rt_voz *v = rt_voz_crear(modelo, voz_apodos, voz_oido, voz_marcar, rt);
+			struct rt_voz *v = rt_voz_crear(modelo, voz_apodos, voz_oido, voz_marcar, voz_frase, rt);
 			pthread_mutex_lock(&rt->voz_mtx);
 			rt->voz = v;
 			pthread_mutex_unlock(&rt->voz_mtx);
 		}
+		pthread_mutex_lock(&rt->voz_mtx);
+		rt_voz_config(rt->voz, nombres, libre);
+		pthread_mutex_unlock(&rt->voz_mtx);
 	}
 }
 
@@ -417,8 +445,16 @@ static void *vigia_hilo(void *d)
 		bool emit = __atomic_load_n(&g_emitiendo, __ATOMIC_SEQ_CST) != 0;
 		bool grab = __atomic_load_n(&g_grabando, __ATOMIC_SEQ_CST) != 0;
 
+		pthread_mutex_lock(&rt->voz_mtx);
+		bool libre = rt_voz_libre_listo(rt->voz);
+		pthread_mutex_unlock(&rt->voz_mtx);
+
 		char *txt_es = NULL, *txt_en = NULL, *csv = NULL;
 		pthread_mutex_lock(&rt->mtx);
+		if (libre != rt->r.palabras_listo)
+			blog(LOG_INFO, "[Ritmotron] %s", libre ? "hablar = palabras de verdad (reconocedor listo)"
+							       : "hablar = sonido en el micro (sin reconocedor de palabras)");
+		rt_palabras_listo(&rt->r, libre);
 		bool quiero = rt->prueba_manual || rt->vigilar == VIGILAR_SIEMPRE || emit ||
 			      (rt->vigilar == VIGILAR_DIRECTO_GRABANDO && grab);
 		if (quiero && !rt->r.vigilando) {
@@ -532,6 +568,8 @@ static void rt_update(void *data, obs_data_t *s)
 	c.chat_prio_espera_s = (double)obs_data_get_int(s, "chat_prio_espera_s");
 	bool modo_voz = obs_data_get_bool(s, "modo_voz");
 	c.modo_voz = modo_voz;
+	c.habla_palabras = obs_data_get_bool(s, "habla_palabras");
+	c.leer_atiende = obs_data_get_bool(s, "leer_atiende");
 	const char *loc = obs_get_locale();
 	c.ingles = !(loc && strncmp(loc, "es", 2) == 0);
 
@@ -576,6 +614,7 @@ static void rt_update(void *data, obs_data_t *s)
 	rt->pausa_mute = obs_data_get_bool(s, "pausa_mute");
 	rt->usar_totalchatron = obs_data_get_bool(s, "totalchatron");
 	rt->resumen_auto = obs_data_get_bool(s, "resumen_auto");
+	rt->pitido_forzar = obs_data_get_bool(s, "pitido_siempre");
 	bfree(rt->escenas_pausa);
 	rt->escenas_pausa = bstrdup(esc.array);
 	pthread_mutex_unlock(&rt->mtx);
@@ -583,8 +622,9 @@ static void rt_update(void *data, obs_data_t *s)
 	dstr_free(&esc);
 
 	rt_pitido_volumen((float)obs_data_get_int(s, "volumen") / 100.0f);
+	rt_pitido_forzar(obs_data_get_bool(s, "pitido_siempre"));
 	actualiza_conexiones(rt, s);
-	actualiza_voz(rt, modo_voz, obs_data_get_string(s, "modelo"));
+	actualiza_voz(rt, modo_voz, c.habla_palabras || c.leer_atiende, obs_data_get_string(s, "modelo"));
 	os_event_signal(rt->ev);
 }
 
@@ -597,7 +637,8 @@ static void rt_defaults(obs_data_t *s)
 	obs_data_set_default_bool(s, "umbral_auto", true);
 	obs_data_set_default_int(s, "umbral_db", -45);
 	obs_data_set_default_bool(s, "pitido", true);
-	obs_data_set_default_int(s, "volumen", 50);
+	obs_data_set_default_int(s, "volumen", 70);
+	obs_data_set_default_bool(s, "pitido_siempre", false);
 	obs_data_set_default_bool(s, "pausa_mute", true);
 	obs_data_set_default_string(s, "escenas_pausa", "");
 	obs_data_set_default_bool(s, "avisar_chat", true);
@@ -612,6 +653,8 @@ static void rt_defaults(obs_data_t *s)
 	obs_data_set_default_string(s, "recordatorios", rec.len ? rec.array : RECORDATORIOS_DEFECTO);
 	dstr_free(&rec);
 	obs_data_set_default_bool(s, "modo_voz", false);
+	obs_data_set_default_bool(s, "habla_palabras", true);
+	obs_data_set_default_bool(s, "leer_atiende", true);
 	char *model = obs_module_file("modelo-es");
 	obs_data_set_default_string(s, "modelo", model ? model : "");
 	bfree(model);
@@ -733,6 +776,9 @@ static obs_properties_t *rt_properties(void *data)
 		dstr_free(&t);
 	}
 	obs_properties_add_button(g, "b_probar", T_("ProbarPitido"), b_probar);
+	p = obs_properties_add_bool(g, "pitido_siempre", T_("PitidoSiempre"));
+	obs_property_set_long_description(p, T_("PitidoSiempre.Ayuda"));
+	obs_properties_add_text(g, "pitido_cascos", T_("Pitido.Cascos"), OBS_TEXT_INFO);
 	obs_properties_add_bool(g, "resumen_auto", T_("ResumenAuto"));
 	obs_properties_add_group(props, "g_avisos", T_("Grupo.Avisos"), OBS_GROUP_NORMAL, g);
 
@@ -776,6 +822,10 @@ static obs_properties_t *rt_properties(void *data)
 
 	/* voz */
 	g = obs_properties_create();
+	p = obs_properties_add_bool(g, "habla_palabras", T_("HablaPalabras"));
+	obs_property_set_long_description(p, T_("HablaPalabras.Ayuda"));
+	p = obs_properties_add_bool(g, "leer_atiende", T_("LeerAtiende"));
+	obs_property_set_long_description(p, T_("LeerAtiende.Ayuda"));
 	p = obs_properties_add_bool(g, "modo_voz", T_("ModoVoz"));
 	obs_property_set_long_description(p, T_("ModoVoz.Ayuda"));
 	if (rt) {
@@ -821,7 +871,7 @@ static void rt_destroy(void *data)
 		pthread_join(rt->th, NULL);
 	for (int p = 0; p < RC_PLATFORM_COUNT; p++)
 		rc_conn_stop(rt->conn[p]); /* no espera: tras esto ya no llama a on_conn */
-	actualiza_voz(rt, false, "");
+	actualiza_voz(rt, false, false, "");
 	pthread_mutex_lock(&rt->mtx);
 	char *txt = NULL, *txt_en = NULL, *csv = NULL;
 	if (rt->r.vigilando) {
@@ -898,6 +948,8 @@ void ritmotron_ui_estado(struct rt_ui_estado *e)
 	char f[256];
 	e->pitido_estado = rt_pitido_comprobar(f, sizeof(f));
 	snprintf(e->pitido_info, sizeof(e->pitido_info), "%s", f);
+	e->pitido_monitor = rt_pitido_monitorizacion();
+	snprintf(e->fuente_avisos, sizeof(e->fuente_avisos), "%s", obs_module_text("Fuente.Avisos"));
 
 	pthread_mutex_lock(&vivos_mtx);
 	for (int i = 0; i < 16; i++)
@@ -920,6 +972,11 @@ void ritmotron_ui_estado(struct rt_ui_estado *e)
 
 	pthread_mutex_lock(&rt->mtx);
 	const struct rt_ritmo *r = &rt->r;
+	e->sonando = r->sonando;
+	e->palabras = r->cfg.habla_palabras;
+	e->palabras_listo = r->palabras_listo;
+	e->leer_atiende = r->cfg.leer_atiende;
+	e->pitido_forzar = rt->pitido_forzar;
 	e->vigilando = r->vigilando;
 	e->prueba = rt->prueba_manual;
 	e->pausado = r->pausado;
@@ -1043,6 +1100,8 @@ static void f_prueba(struct ritmotron *rt, void *d)
 void ritmotron_ui_prueba(bool on)
 {
 	para_todos(f_prueba, &on);
+	if (on)
+		rt_pitido_auto_probar_luego(); /* sin emitir: comprueba el pitido si hace falta */
 }
 
 struct atender_d {

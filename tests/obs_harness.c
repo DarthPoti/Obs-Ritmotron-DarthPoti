@@ -13,7 +13,11 @@
  *   modo duda   : monitorizacion «predeterminada» frente a una captura
  *                 concreta: no suena hasta probar; la prueba lo detecta
  *   modo seguro : monitorizacion a otro dispositivo: suena (prueba OK)
- * Variables: RT_MONITOR (dispositivo de monitorizacion, p. ej. «cascos»)
+ *   modo tarareo: la carpeta de frases trae tarareos y ruidos (sin palabras):
+ *                 con el modelo de voz, el aviso de silencio salta igual
+ * Variables: RT_MONITOR (dispositivo de monitorizacion, p. ej. «cascos»),
+ *   RT_MODELO (modelo de voz: hablar = palabras y leer mensajes),
+ *   RT_MODO_VOZ (ademas, decir el nombre atiende)
  * Copyright (C) 2026 DarthPoti
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include <obs.h>
@@ -38,7 +42,8 @@ static double frase_t[NFRASES] = {1.0, 32.0, 38.0, 46.0, 56.0, 62.0}; /* segundo
 
 static pthread_mutex_t mtx = PTHREAD_MUTEX_INITIALIZER;
 static double t0 = 0;
-static int avisos[3], pitidos = 0, nombrados = 0, no_suena = 0, resumen = 0, prueba_fuga = 0, prueba_ok = 0;
+static int avisos[3], pitidos = 0, nombrados = 0, no_suena = 0, resumen = 0, prueba_fuga = 0, prueba_ok = 0,
+	   leidos = 0, palabras_listo = 0;
 static double t_aviso[3][16];
 static struct dstr nombres_oidos = {0}, textos = {0};
 static double mezcla_e = 0, mezcla_n = 0;
@@ -73,6 +78,10 @@ static void log_handler(int lvl, const char *fmt, va_list args, void *p)
 		if (a)
 			dstr_catf(&nombres_oidos, "%.*s ", (int)strcspn(a + 2, "\xc2"), a + 2);
 	}
+	if (strstr(buf, "has leído en voz alta"))
+		leidos++;
+	if (strstr(buf, "hablar = palabras de verdad"))
+		palabras_listo++;
 	if (strstr(buf, "pitido no:"))
 		no_suena++;
 	if (strstr(buf, "RESUMEN DEL DIRECTO guardado"))
@@ -263,7 +272,7 @@ int main(int argc, char **argv)
 
 	/* captura de «audio del escritorio» (modos fuga/duda/seguro) */
 	obs_source_t *escritorio = NULL;
-	if (strcmp(modo, "normal") != 0) {
+	if (strcmp(modo, "normal") != 0 && strcmp(modo, "tarareo") != 0) {
 		obs_data_t *ds = obs_data_create();
 		obs_data_set_string(ds, "device_id", getenv("RT_CAPTURA") ? getenv("RT_CAPTURA") : "cascos.monitor");
 		escritorio = obs_source_create("pulse_output_capture", "Audio del escritorio", ds, NULL);
@@ -290,7 +299,7 @@ int main(int argc, char **argv)
 	obs_data_set_string(fs, "recordatorios", "1 | Bebe agua\n# 2 | apagado");
 	obs_data_set_string(fs, "nombres", "Poti, Darth");
 	obs_data_set_string(fs, "mis_cuentas", "DarthPoti");
-	obs_data_set_bool(fs, "modo_voz", strcmp(modo, "normal") == 0 && getenv("RT_MODELO"));
+	obs_data_set_bool(fs, "modo_voz", strcmp(modo, "normal") == 0 && getenv("RT_MODELO") && getenv("RT_MODO_VOZ"));
 	obs_data_set_string(fs, "modelo", getenv("RT_MODELO") ? getenv("RT_MODELO") : "");
 	obs_source_t *filt = obs_source_create_private("ritmotron_audio_filter", "Ritmotron", fs);
 	if (!filt) {
@@ -306,7 +315,8 @@ int main(int argc, char **argv)
 	printf("propiedades: %d\n", n);
 
 	bool ok = true;
-	if (strcmp(modo, "normal") == 0) {
+	bool tarareo = strcmp(modo, "tarareo") == 0;
+	if (strcmp(modo, "normal") == 0 || tarareo) {
 		espera_hasta(10);
 		chat("twitch", "LunaGamer", "buenas a todos!", 0);
 		chat("twitch", "Nightbot", "Sigue el canal", 0);
@@ -330,25 +340,33 @@ int main(int argc, char **argv)
 		printf("\navisos: silencio %d, chat %d, recordatorio %d · con pitido %d · nombrados: %s· resumen %d\n",
 		       avisos[0], avisos[1], avisos[2], pitidos, nombres_oidos.array ? nombres_oidos.array : "",
 		       resumen);
-		/* silencio: 20 s tras la frase 0 (acaba ~6 s) y 20 + 15 tras la 5 (acaba ~65 s) */
-		bool sil = avisos[0] == 3 && fabs(t_aviso[0][0] - 26) < 2.5 && fabs(t_aviso[0][1] - 85) < 2.5 &&
-			   fabs(t_aviso[0][2] - 100) < 2.5;
-		printf("silencios a %.1f, %.1f, %.1f s -> %s\n", t_aviso[0][0], t_aviso[0][1], t_aviso[0][2],
+		/* silencio: 20 s tras la frase 0 (acaba ~6 s) y 20 + 15 tras la 5 (acaba ~65 s).
+		 * Tarareando no hay palabras: avisa a los 20 s y cada 15 s (20, 35, 50...) */
+		bool sil = tarareo ? avisos[0] >= 6 && fabs(t_aviso[0][0] - 20) < 2.5 && fabs(t_aviso[0][2] - 50) < 2.5
+				   : avisos[0] == 3 && fabs(t_aviso[0][0] - 26) < 2.5 && fabs(t_aviso[0][1] - 85) < 2.5 &&
+					     fabs(t_aviso[0][2] - 100) < 2.5;
+		printf("silencios a %.1f, %.1f, %.1f s (%d) -> %s\n", t_aviso[0][0], t_aviso[0][1], t_aviso[0][2], avisos[0],
 		       sil ? "OK" : "FALLO");
+		bool pal = !getenv("RT_MODELO") || palabras_listo >= 1;
+		printf("reconocedor de palabras: %s\n", pal ? "OK" : "FALLO (no arrancó)");
+		/* con el modelo, leer en voz alta atiende: la frase 2 lee la pregunta de Toni
+		 * (con modo voz puede ganarle decir «toni»: vale cualquiera de los dos) */
+		bool lee = tarareo || !getenv("RT_MODELO") || leidos + (getenv("RT_MODO_VOZ") ? nombrados : 0) >= 1;
+		printf("mensajes leídos en voz alta: %d -> %s\n", leidos, lee ? "OK" : "FALLO");
 		bool cht = avisos[1] >= 3 && fabs(t_aviso[1][0] - 22) < 1.5;
 		printf("chat a %.1f, %.1f, %.1f s -> %s\n", t_aviso[1][0], t_aviso[1][1], t_aviso[1][2],
 		       cht ? "OK" : "FALLO");
-		/* con modo voz hablar no basta: la pregunta de Dark tiene que avisar
-		 * (sin modo voz, 6 s de voz la dan por contestada y no avisa) */
-		bool dark = !getenv("RT_MODELO") || (textos.array && strstr(textos.array, "xX_Dark99_Xx (youtube, pregunta)"));
+		/* hablar no atiende: la pregunta de Dark tiene que avisar (8 s antes de que se lea) */
+		bool dark = textos.array && strstr(textos.array, "xX_Dark99_Xx (youtube, pregunta)");
 		bool raid = textos.array && strstr(textos.array, "RaiderX (twitch, evento)");
 		printf("aviso de la pregunta de Dark: %s · aviso del raid: %s\n", dark ? "OK" : "FALLO",
 		       raid ? "OK" : "FALLO");
 		bool rec = avisos[2] == 1 && t_aviso[2][0] > 59.5 && t_aviso[2][0] < 66;
 		printf("recordatorio a %.1f s -> %s\n", t_aviso[2][0], rec ? "OK" : "FALLO");
-		bool voz = !getenv("RT_MODELO") || nombrados >= 1;
+		/* con modo voz, decir «toni»/«dark» atiende (si no lo ha atendido antes la lectura) */
+		bool voz = !getenv("RT_MODO_VOZ") || nombrados + leidos >= 1;
 		printf("modo voz: %d nombrado(s) -> %s\n", nombrados, voz ? "OK" : "FALLO");
-		ok = sil && cht && dark && raid && rec && voz && resumen == 1 && pitidos >= 4;
+		ok = sil && cht && dark && raid && rec && voz && pal && lee && resumen == 1 && pitidos >= 4;
 		pthread_mutex_unlock(&mtx);
 	} else {
 		/* el filtro avisa de silencio a los 20 s (no hay voz en estos modos) */

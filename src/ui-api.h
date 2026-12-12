@@ -16,7 +16,7 @@
 extern "C" {
 #endif
 
-#define RT_UI_ABI 1
+#define RT_UI_ABI 2
 #define RT_UI_PEND 10
 #define RT_UI_MIN (24 * 60)
 
@@ -69,6 +69,14 @@ struct rt_ui_estado {
 	char voz[160];        /* estado del modo voz */
 	uint32_t resumen_seq; /* sube cada vez que se guarda un resumen */
 	bool resumen_auto;    /* abrir el resumen al acabar */
+	/* beta 2 */
+	bool sonando;         /* hay sonido de voz en el micro (aunque no sean palabras) */
+	bool palabras;        /* hablar = palabras de verdad (ajuste) */
+	bool palabras_listo;  /* el reconocedor de palabras esta funcionando */
+	bool leer_atiende;    /* leer un mensaje en voz alta lo atiende */
+	int pitido_monitor;   /* monitorizacion de la fuente de avisos: 0 no, 1 solo monitorizar, 2 monitorizar y emitir */
+	bool pitido_forzar;   /* «Que suene igualmente» */
+	char fuente_avisos[96]; /* nombre de la fuente de avisos en el mezclador */
 };
 
 /* Un resumen: el del directo de ahora (o el ultimo) o uno guardado */
@@ -121,6 +129,9 @@ typedef void *(*rt_dock_create_fn)(int abi, const struct rt_core_api *api);
 /* Abre la ventana del resumen (i como en rt_core_api.resumen) */
 RT_PANEL_API int rt_resumen_show(int abi, const struct rt_core_api *api, int i);
 typedef int (*rt_resumen_show_fn)(int abi, const struct rt_core_api *api, int i);
+/* Ventana «Como oir los avisos solo en tus cascos» */
+RT_PANEL_API int rt_cascos_show(int abi, const struct rt_core_api *api);
+typedef int (*rt_cascos_show_fn)(int abi, const struct rt_core_api *api);
 /* Muestra el panel acoplable (la primera vez que se instala) */
 RT_PANEL_API void rt_dock_show(void);
 typedef void (*rt_dock_show_fn)(void);

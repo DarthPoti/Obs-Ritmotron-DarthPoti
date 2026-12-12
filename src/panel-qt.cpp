@@ -217,7 +217,7 @@ public:
 	QString grande, peque;
 	Semaforo()
 	{
-		setMinimumSize(140, 150);
+		setMinimumSize(140, 160);
 		setStyleSheet("background:transparent;");
 	}
 	QSize sizeHint() const override { return QSize(170, 175); }
@@ -323,6 +323,89 @@ private:
 	QString user;
 };
 
+/* ------------------------------------------------------------ ayuda: avisos solo en tus cascos */
+
+class AyudaCascos : public QWidget {
+public:
+	AyudaCascos() : QWidget(nullptr, Qt::Window)
+	{
+		setWindowTitle(T("Cascos.Titulo"));
+		setStyleSheet(kSheet);
+		resize(560, 620);
+		auto *v = new QVBoxLayout(this);
+		v->setContentsMargins(16, 14, 16, 14);
+		v->setSpacing(10);
+		auto *head = new QHBoxLayout();
+		head->addWidget(new QLabel(logo_html(18)));
+		head->addWidget(new QLabel(QString("<span style=\"font-size:15px;font-weight:700;\">%1</span>")
+						   .arg(esc(T("Cascos.Titulo")))));
+		head->addStretch(1);
+		v->addLayout(head);
+		estado = new QLabel();
+		estado->setWordWrap(true);
+		v->addWidget(estado);
+		auto *scroll = new QScrollArea();
+		scroll->setWidgetResizable(true);
+		scroll->setFrameShape(QFrame::NoFrame);
+		auto *t = new QLabel(T("Cascos.Texto"));
+		t->setWordWrap(true);
+		t->setTextFormat(Qt::RichText);
+		t->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+		t->setStyleSheet("QLabel{line-height:140%;padding:2px;}");
+		scroll->setWidget(t);
+		v->addWidget(scroll, 1);
+		auto *bh = new QHBoxLayout();
+		auto *pie = new QLabel(u8(A->footer()));
+		pie->setObjectName("hint");
+		bh->addWidget(pie);
+		bh->addStretch(1);
+		auto *probar = new QPushButton(T("Panel.ProbarPitido"));
+		probar->setToolTip(T("Panel.ProbarPitidoAyuda"));
+		auto *cerrar = new QPushButton(T("Resumen.Cerrar"));
+		cerrar->setObjectName("primary");
+		bh->addWidget(probar);
+		bh->addWidget(cerrar);
+		v->addLayout(bh);
+		connect(probar, &QPushButton::clicked, this, []() { A->probar_pitido(); });
+		connect(cerrar, &QPushButton::clicked, this, [this]() { close(); });
+		connect(&reloj, &QTimer::timeout, this, [this]() { pinta(); });
+		reloj.start(1000);
+		pinta();
+	}
+
+private:
+	QLabel *estado;
+	QTimer reloj;
+	void pinta()
+	{
+		if (!isVisible() && estado->text().size())
+			return;
+		rt_ui_estado e{};
+		A->estado(&e);
+		const char *col = e.pitido_estado == 0 ? kVerde : e.pitido_estado == 1 ? kAmbar : kRojo;
+		QString st = e.pitido_estado == 0 ? T("Cascos.EstadoOk")
+			     : e.pitido_estado == 1 ? QString(T("Cascos.EstadoDuda")).arg(esc(u8(e.pitido_info)))
+						    : QString(T("Cascos.EstadoFuga")).arg(esc(u8(e.pitido_info)));
+		QString mon = e.pitido_monitor == 1   ? T("Cascos.MonSolo")
+			      : e.pitido_monitor == 2 ? T("Cascos.MonEmitir")
+						      : T("Cascos.MonNo");
+		estado->setText(QString("<div style=\"background:#1a212b;border:1px solid #263041;padding:8px;\">"
+					"<b style=\"color:%1;\">● %2</b><br>%3</div>")
+					.arg(col, st, QString(T("Cascos.Fuente")).arg(esc(u8(e.fuente_avisos)), mon)));
+	}
+};
+
+QPointer<AyudaCascos> g_cascos;
+
+void open_cascos()
+{
+	if (!g_cascos)
+		g_cascos = new AyudaCascos();
+	g_cascos->show();
+	g_cascos->raise();
+	g_cascos->activateWindow();
+}
+
 class Dock : public QWidget {
 public:
 	Dock()
@@ -376,11 +459,18 @@ public:
 		sv->addWidget(datos);
 		v->addWidget(sc, 1);
 
-		/* aviso de pitido (si no puede sonar sin colarse) */
+		/* aviso de pitido: donde suena y, si no puede sonar sin colarse, por que */
+		pitido_card = new QFrame();
+		auto *pc = new QHBoxLayout(pitido_card);
+		pc->setContentsMargins(8, 4, 4, 4);
 		pitido = new QLabel();
 		pitido->setWordWrap(true);
-		pitido->setStyleSheet("QLabel{background:#2a2216;border:1px solid #5c4a1f;border-radius:6px;padding:6px;}");
-		v->addWidget(pitido);
+		pc->addWidget(pitido, 1);
+		auto *como = new QPushButton(T("Panel.CascosComo"));
+		como->setObjectName("link");
+		como->setToolTip(T("Cascos.Titulo"));
+		pc->addWidget(como);
+		v->addWidget(pitido_card);
 
 		/* ultimo aviso */
 		aviso = new QLabel();
@@ -407,7 +497,7 @@ public:
 		plist->setSpacing(2);
 		plist->addStretch(1);
 		scroll->setWidget(pw);
-		scroll->setMinimumHeight(90);
+		scroll->setMinimumHeight(70);
 		v->addWidget(scroll, 1);
 		vacio = new QLabel(T("Panel.SinPendientes"));
 		vacio->setObjectName("hint");
@@ -451,6 +541,7 @@ public:
 		connect(todo, &QPushButton::clicked, this, []() { A->atender(nullptr); });
 		connect(prueba, &QPushButton::clicked, this, [](bool on) { A->set_prueba(on); });
 		connect(probar, &QPushButton::clicked, this, []() { A->probar_pitido(); });
+		connect(como, &QPushButton::clicked, this, []() { open_cascos(); });
 		connect(resumen, &QPushButton::clicked, this, []() { open_resumen(-1); });
 		connect(guia, &QPushButton::clicked, this, []() { A->open_guide(); });
 		connect(&parpadeo, &QTimer::timeout, this, [this]() {
@@ -464,7 +555,7 @@ public:
 private:
 	QLabel *estado, *datos, *pitido, *aviso, *pend_tit, *vacio, *rec;
 	QPushButton *pausa, *todo, *prueba;
-	QFrame *falta;
+	QFrame *falta, *pitido_card;
 	Semaforo *sem;
 	Nivel *nivel;
 	QVBoxLayout *plist;
@@ -555,8 +646,10 @@ private:
 			sem->color = QColor(!e.avisar_silencio || frac < 0.5 ? kVerde : frac < 1.0 ? kAmbar : kRojo);
 			sem->frac = e.avisar_silencio ? frac : 0;
 			sem->grande = mmss(e.silencio_s);
-			sem->peque = e.avisar_silencio ? QString(T("Panel.SemCallado")).arg(e.silencio_max)
-						       : T("Panel.SemSinAvisoSilencio");
+			/* suena algo pero no son palabras (tarareo, «mmm», ruido): no cuenta */
+			sem->peque = e.sonando && e.palabras && e.palabras_listo ? T("Panel.SemSinPalabras")
+				     : e.avisar_silencio ? QString(T("Panel.SemCallado")).arg(e.silencio_max)
+							 : T("Panel.SemSinAvisoSilencio");
 		}
 		sem->update();
 		nivel->db = e.nivel_db;
@@ -578,15 +671,32 @@ private:
 			datos->clear();
 
 		/* pitido */
-		if (e.filtros > 0 && e.pitido && e.pitido_estado != 0) {
-			pitido->setText(QString("<b style=\"color:%1;\">%2</b> %3")
-						.arg(e.pitido_estado == 2 ? kRojo : kAmbar,
-						     esc(T(e.pitido_estado == 2 ? "Panel.PitidoFuga" : "Panel.PitidoDuda")),
-						     esc(T(e.pitido_estado == 2 ? "Panel.PitidoFugaAyuda"
-										  : "Panel.PitidoDudaAyuda"))));
-			pitido->setVisible(true);
+		if (e.filtros > 0 && e.pitido) {
+			bool mal = e.pitido_estado != 0 && !e.pitido_forzar;
+			bool mudo = e.pitido_monitor == 0;
+			if (mal)
+				pitido->setText(QString("<b style=\"color:%1;\">%2</b> %3")
+							.arg(e.pitido_estado == 2 ? kRojo : kAmbar,
+							     esc(T(e.pitido_estado == 2 ? "Panel.PitidoFuga" : "Panel.PitidoDuda")),
+							     esc(T(e.pitido_estado == 2 ? "Panel.PitidoFugaAyuda"
+											  : "Panel.PitidoDudaAyuda"))));
+			else if (mudo)
+				pitido->setText(QString("<b style=\"color:%1;\">%2</b> %3")
+							.arg(kAmbar, esc(T("Panel.PitidoMudo")),
+							     esc(QString(T("Panel.PitidoMudoAyuda")).arg(u8(e.fuente_avisos)))));
+			else
+				pitido->setText(QString("<span style=\"color:%1;\">🔊</span> %2")
+							.arg(kVerde, esc(QString(T(e.pitido_monitor == 2 ? "Panel.PitidoEmite"
+													   : "Panel.PitidoOk"))
+										 .arg(u8(e.fuente_avisos)))));
+			pitido_card->setStyleSheet(mal || mudo ? "QFrame{background:#2a2216;border:1px solid #5c4a1f;border-radius:6px;}"
+								 "QLabel,QPushButton{border:none;}"
+							       : "QFrame{background:transparent;border:none;}");
+			pitido->setObjectName(mal || mudo ? "" : "hint");
+			pitido->setStyleSheet(mal || mudo ? "" : "QLabel{color:#7d8896;}");
+			pitido_card->setVisible(true);
 		} else {
-			pitido->setVisible(false);
+			pitido_card->setVisible(false);
 		}
 
 		/* aviso nuevo: parpadea */
@@ -631,8 +741,18 @@ private:
 			r = QString(T("Panel.Recordatorio")).arg(esc(u8(e.rec_texto)), duracion(e.rec_falta_s));
 		if (e.avisar_chat && e.chat[0])
 			r += QString("%1%2 %3").arg(r.isEmpty() ? "" : "<br>", esc(T("Panel.Chat")), esc(u8(e.chat)));
+		if (e.filtros > 0) {
+			QString h = e.palabras ? (e.palabras_listo ? T("Panel.HablaPalabras") : T("Panel.HablaCargando"))
+					       : T("Panel.HablaSonido");
+			if (e.palabras && !e.palabras_listo && (std::strstr(e.voz, "no disponible") || std::strstr(e.voz, "no se pudo")))
+				h = T("Panel.HablaSinModelo");
+			r += QString("%1%2 %3").arg(r.isEmpty() ? "" : "<br>", esc(T("Panel.Habla")), esc(h));
+			if (e.leer_atiende)
+				r += QString("<br>%1").arg(esc(T("Panel.LeerAtiende")));
+		}
 		if (e.modo_voz && e.voz[0])
-			r += QString("%1%2 %3").arg(r.isEmpty() ? "" : "<br>", esc(T("Panel.Voz")), esc(u8(e.voz)));
+			r += QString("%1%2 %3").arg(r.isEmpty() ? "" : "<br>", esc(T("Panel.Voz")),
+						    esc(T("Panel.VozNombres")));
 		rec->setText(r);
 		rec->setVisible(!r.isEmpty());
 	}
@@ -911,7 +1031,7 @@ extern "C" RT_PANEL_API void rt_dock_show(void)
 			if (d->isFloating() && !d->isVisible()) {
 				/* flotando a la derecha de OBS, con tamaño para verlo todo */
 				QWidget *mw = d->parentWidget() ? d->parentWidget()->window() : nullptr;
-				d->resize(370, 660);
+				d->resize(370, 720);
 				if (mw) {
 					QRect g = mw->frameGeometry();
 					d->move(std::max(g.left(), g.right() - 390), g.top() + 60);
@@ -934,9 +1054,22 @@ extern "C" RT_PANEL_API int rt_resumen_show(int abi, const struct rt_core_api *a
 	return 1;
 }
 
+extern "C" RT_PANEL_API int rt_cascos_show(int abi, const struct rt_core_api *api)
+{
+	if (abi != RT_UI_ABI || !api || api->abi != RT_UI_ABI || !qApp)
+		return 0;
+	A = api;
+	open_cascos();
+	return 1;
+}
+
 extern "C" RT_PANEL_API void rt_panel_close(void)
 {
 	Store::get()->stop();
+	if (g_cascos) {
+		g_cascos->hide();
+		delete g_cascos.data();
+	}
 	if (g_resumen) {
 		g_resumen->hide();
 		delete g_resumen.data();

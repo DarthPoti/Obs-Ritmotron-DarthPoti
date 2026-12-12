@@ -22,6 +22,15 @@
 #define VAD_UMBRAL_MAX -24.0 /* nunca mas alto: ruido muy fuerte */
 #define VAD_ARRANQUE 0.15
 #define VAD_COLA 0.7
+/* Hablar de verdad (pedido tras la prueba de la beta 1): un tarareo, un «mmm»
+ * o un ruido no cuentan. Con el reconocedor hacen falta palabras_min palabras
+ * seguidas; sin el (no hay modelo de voz), al menos 1,2 s de voz seguida. */
+#define VAD_MIN_FRASE 1.2
+#define PAL_VENTANA 5.0    /* las palabras_min palabras, en tan poco tiempo */
+#define PAL_SIGUE 6.0      /* sin palabras nuevas tanto tiempo = lo que suena ya no es hablar */
+#define PAL_CONF 0.45      /* confianza minima de una palabra (resultados finales) */
+#define LEE_VENTANA 12.0   /* las palabras de un mensaje leido, en tan poco tiempo */
+#define OIDA_VIDA 120.0    /* se recuerdan las palabras oidas durante 2 min */
 
 /* bots habituales: sus mensajes no cuentan */
 static const char *BOTS = ",nightbot,streamelements,streamlabs,moobot,fossabot,wizebot,sery_bot,botisimo,"
@@ -38,8 +47,11 @@ void rt_cfg_defecto(struct rt_cfg *c)
 	c->avisar_chat = true;
 	c->chat_espera_s = 45.0;
 	c->chat_prio_espera_s = 25.0;
-	c->habla_atiende_s = 2.5;
-	c->habla_atiende_prio_s = 6.0;
+	c->habla_atiende_s = 0.0; /* hablar ya no atiende mensajes (beta 2) */
+	c->habla_atiende_prio_s = 0.0;
+	c->habla_palabras = true;
+	c->palabras_min = 3;
+	c->leer_atiende = true;
 	c->modo_voz = false;
 	c->caduca_s = 300.0;
 	c->pausa_chat_s = 20.0;
@@ -229,6 +241,7 @@ void rt_empezar(struct rt_ritmo *r, double t)
 		r->rec[i].veces = 0;
 		r->rec[i].esperando = 0;
 	}
+	r->n_oidas = r->pos_oidas = 0;
 	r->version_apodos++;
 }
 
@@ -308,6 +321,18 @@ static void quita_atendidos(struct rt_ritmo *r)
 		r->version_apodos++;
 }
 
+static void cuenta_habla(struct rt_ritmo *r, double t, double dur)
+{
+	if (!r->vigilando || dur <= 0)
+		return;
+	r->habla_total += dur;
+	int m = minuto(r, t);
+	if (m >= 0) {
+		r->min_habla[m] += (float)dur;
+		marca_minuto(r, t);
+	}
+}
+
 static void atiende(struct rt_ritmo *r, struct rt_msg *m, int como)
 {
 	if (m->atendido != RT_AT_NO)
@@ -369,16 +394,35 @@ void rt_audio(struct rt_ritmo *r, double t, double db, double dur)
 	if (r->acc > VAD_ARRANQUE * 2)
 		r->acc = VAD_ARRANQUE * 2;
 
-	if (!r->hablando && r->acc >= VAD_ARRANQUE) {
-		r->hablando = true;
+	/* sonido de voz en el micro (solo por nivel) */
+	if (!r->sonando && r->acc >= VAD_ARRANQUE) {
+		r->sonando = true;
 		/* la voz empezo un poco antes de llegar al arranque */
-		r->inicio_tramo = t - VAD_ARRANQUE;
+		r->inicio_sonido = t - VAD_ARRANQUE;
+	} else if (r->sonando && t - r->ultimo_activo >= VAD_COLA) {
+		r->sonando = false;
+		r->acc = 0;
+	}
+
+	/* ¿hablas de verdad? */
+	bool con_palabras = r->cfg.habla_palabras && r->palabras_listo;
+	if (con_palabras) {
+		/* lo pone en marcha rt_frase al oir palabras; aqui solo se acaba */
+		if (r->hablando && (!r->sonando || t - r->confirmada >= PAL_SIGUE)) {
+			r->hablando = false;
+			r->ultima_voz = r->sonando ? r->confirmada : r->ultimo_activo;
+			if (r->ultima_voz > t)
+				r->ultima_voz = t;
+			r->silencio_desde = r->ultima_voz;
+		}
+	} else if (!r->hablando && r->sonando && r->ultimo_activo - r->inicio_sonido >= VAD_MIN_FRASE) {
+		r->hablando = true;
+		r->inicio_tramo = r->inicio_sonido;
 		if (!r->pausado)
 			cierra_silencio(r, r->inicio_tramo);
 		r->silencio_avisos = 0;
-	} else if (r->hablando && t - r->ultimo_activo >= VAD_COLA) {
+	} else if (r->hablando && !r->sonando) {
 		r->hablando = false;
-		r->acc = 0;
 		r->ultima_voz = r->ultimo_activo;
 		r->silencio_desde = r->ultima_voz;
 	}
@@ -386,13 +430,10 @@ void rt_audio(struct rt_ritmo *r, double t, double db, double dur)
 	if (!r->hablando || !r->vigilando)
 		return;
 	r->silencio_desde = t;
-	r->habla_total += dur;
-	int m = minuto(r, t);
-	if (m >= 0) {
-		r->min_habla[m] += (float)dur;
-		marca_minuto(r, t);
-	}
-	/* tu voz cuenta para los mensajes que ya estaban */
+	cuenta_habla(r, t, dur);
+	/* hablar (si se ha elegido asi) atiende los mensajes que ya estaban */
+	if (r->cfg.habla_atiende_s <= 0 && r->cfg.habla_atiende_prio_s <= 0)
+		return;
 	bool alguno = false;
 	for (size_t i = 0; i < r->n_msgs; i++) {
 		struct rt_msg *ms = &r->msgs[i];
@@ -403,7 +444,7 @@ void rt_audio(struct rt_ritmo *r, double t, double db, double dur)
 		if (prio && r->cfg.modo_voz && ms->nombrable)
 			continue; /* con voz hay que nombrarle (si el modelo conoce su nombre) */
 		double hace_falta = prio ? r->cfg.habla_atiende_prio_s : r->cfg.habla_atiende_s;
-		if (ms->habla >= hace_falta) {
+		if (hace_falta > 0 && ms->habla >= hace_falta) {
 			atiende(r, ms, RT_AT_HABLA);
 			alguno = true;
 		}
@@ -654,6 +695,204 @@ int rt_voz_palabra(struct rt_ritmo *r, double t, const char *palabra)
 	return n;
 }
 
+/* ---------- hablar de verdad y leer mensajes ---------- */
+
+static const char *RELLENO = ",eh,ehh,ah,aah,oh,uh,um,mm,mmm,hm,hmm,ay,uy,bah,pff,ejem,aja,";
+
+bool rt_es_relleno(const char *w)
+{
+	if (!w || !*w || strchr(w, '['))
+		return true; /* [unk] */
+	char n[64];
+	rt_normaliza(w, n, sizeof(n));
+	size_t l = strlen(n);
+	if (!l)
+		return true;
+	if (l == 1)
+		return !strchr("aeoyu", n[0]); /* «a», «y», «o», «e», «u» son palabras; «m», «w», «b» no */
+	if (en_csv(RELLENO, n))
+		return true;
+	bool igual = true; /* «mmmm», «aaaa» */
+	for (size_t i = 1; i < l && igual; i++)
+		igual = n[i] == n[0];
+	return igual;
+}
+
+/* palabras que no sirven para saber si lees un mensaje (salen en cualquier frase) */
+static const char *COMUNES = ",de,la,que,el,en,y,a,los,se,del,las,un,por,con,no,una,su,para,es,al,lo,como,mas,o,"
+			     "pero,sus,le,ya,u,e,me,mi,te,tu,si,yo,eso,esto,esta,este,ese,esa,son,hay,muy,pues,"
+			     "bueno,vale,va,ha,he,the,an,and,or,to,of,is,it,in,on,you,i,my,that,this,";
+
+void rt_palabras_listo(struct rt_ritmo *r, bool listo)
+{
+	r->palabras_listo = listo;
+}
+
+/* hay palabras_min palabras de verdad seguidas: estas hablando */
+static bool frase_vale(const struct rt_pal *p, int n, int min)
+{
+	if (min < 1)
+		min = 1;
+	int validas = 0, largas = 0;
+	char primera[RT_PAL] = "";
+	bool distintas = false;
+	for (int i = 0; i < n; i++) {
+		if (rt_es_relleno(p[i].w))
+			continue;
+		validas++;
+		if (strlen(p[i].w) >= 2)
+			largas++;
+		if (!primera[0])
+			snprintf(primera, sizeof(primera), "%s", p[i].w);
+		else if (strcmp(primera, p[i].w) != 0)
+			distintas = true;
+	}
+	return validas >= min && largas >= (min < 2 ? min : 2) && (distintas || min < 2);
+}
+
+static void confirma(struct rt_ritmo *r, double t_ini, double t_fin)
+{
+	if (t_ini > t_fin)
+		t_ini = t_fin;
+	bool nueva = t_fin > r->confirmada;
+	if (nueva)
+		r->confirmada = t_fin;
+	if (r->hablando || !nueva)
+		return;
+	if (t_ini < r->silencio_desde)
+		t_ini = r->silencio_desde;
+	if (!r->pausado)
+		cierra_silencio(r, t_ini);
+	r->silencio_avisos = 0;
+	cuenta_habla(r, t_fin, t_fin - t_ini);
+	if (r->sonando) {
+		r->hablando = true; /* sigue hablando: rt_audio lo acaba */
+		r->inicio_tramo = t_ini;
+	} else {
+		r->ultima_voz = t_fin;
+	}
+	if (t_fin > r->silencio_desde)
+		r->silencio_desde = t_fin;
+}
+
+static void oida(struct rt_ritmo *r, const struct rt_pal *p)
+{
+	char n[RT_PAL * 2];
+	rt_normaliza(p->w, n, sizeof(n));
+	if (!n[0] || en_csv(COMUNES, n) || rt_es_relleno(n))
+		return;
+	struct rt_oida *o = &r->oidas[r->pos_oidas];
+	rt_fonetica(n, o->fon, sizeof(o->fon));
+	o->t = p->t;
+	r->pos_oidas = (r->pos_oidas + 1) % RT_OIDAS;
+	if (r->n_oidas < RT_OIDAS)
+		r->n_oidas++;
+}
+
+#define LEE_TOK 12
+
+/* ¿has leido este mensaje? Hacen falta varias de sus palabras (no las
+ * corrientes) dichas despues de que llegara y en pocos segundos; decir su
+ * nombre cuenta como una. */
+static bool leido(const struct rt_ritmo *r, const struct rt_msg *m)
+{
+	char n[256];
+	rt_normaliza(m->texto, n, sizeof(n));
+	char tok[LEE_TOK][RT_PAL];
+	int nt = 0;
+	char *save = NULL;
+	for (char *w = strtok_r(n, " ", &save); w && nt < LEE_TOK; w = strtok_r(NULL, " ", &save)) {
+		if (strlen(w) < 2 || en_csv(COMUNES, w) || rt_es_relleno(w) || palabra_reaccion(w))
+			continue;
+		char f[RT_PAL];
+		rt_fonetica(w, f, sizeof(f));
+		if (strlen(f) < 2)
+			continue;
+		bool repe = false;
+		for (int k = 0; k < nt && !repe; k++)
+			repe = strcmp(tok[k], f) == 0;
+		if (!repe)
+			snprintf(tok[nt++], RT_PAL, "%s", f);
+	}
+	if (!nt)
+		return false; /* solo emojis o palabras corrientes: no se puede saber */
+	int hace_falta = nt == 1 ? 1 : nt <= 3 ? 2 : nt <= 6 ? 3 : 4;
+	/* oidas en orden, de la mas vieja a la mas nueva */
+	int base = (r->pos_oidas - r->n_oidas + RT_OIDAS) % RT_OIDAS;
+	for (int i = 0; i < r->n_oidas; i++) {
+		const struct rt_oida *oi = &r->oidas[(base + i) % RT_OIDAS];
+		if (oi->t < m->t - 0.5)
+			continue;
+		unsigned hecho = 0;
+		int cuenta = 0;
+		bool nombre = false;
+		for (int j = i; j < r->n_oidas; j++) {
+			const struct rt_oida *oj = &r->oidas[(base + j) % RT_OIDAS];
+			if (oj->t - oi->t > LEE_VENTANA)
+				break;
+			for (int k = 0; k < nt; k++)
+				if (!(hecho & (1u << k)) && strcmp(tok[k], oj->fon) == 0) {
+					hecho |= 1u << k;
+					cuenta++;
+				}
+			for (int a = 0; a < m->n_apodos && !nombre; a++)
+				nombre = strcmp(m->fon[a], oj->fon) == 0;
+		}
+		if (cuenta >= 1 && cuenta + (nombre && nt > 1 ? 1 : 0) >= hace_falta)
+			return true;
+	}
+	return false;
+}
+
+int rt_frase(struct rt_ritmo *r, double t, const struct rt_pal *p, int n, bool parcial)
+{
+	if (!p || n <= 0)
+		return 0;
+	int min = r->cfg.palabras_min > 0 ? r->cfg.palabras_min : 3;
+	if (parcial) {
+		/* frase sin acabar: sin tiempos por palabra; ~0,35 s por palabra */
+		if (frase_vale(p, n, min))
+			confirma(r, t - 0.35 * n, t);
+		return 0;
+	}
+	for (int i = 0; i < n; i++) {
+		if (p[i].conf < PAL_CONF || rt_es_relleno(p[i].w))
+			continue;
+		if (r->n_ult == 8) {
+			memmove(r->ult, r->ult + 1, sizeof(r->ult[0]) * 7);
+			r->n_ult = 7;
+		}
+		r->ult[r->n_ult++] = p[i];
+		/* las ultimas palabras_min, en pocos segundos */
+		if (r->n_ult >= min) {
+			const struct rt_pal *u = &r->ult[r->n_ult - min];
+			if (p[i].t - u->t <= PAL_VENTANA && frase_vale(u, min, min))
+				confirma(r, u->t - 0.3, p[i].t);
+		}
+	}
+	if (!r->cfg.leer_atiende || !r->vigilando)
+		return 0;
+	for (int i = 0; i < n; i++)
+		if (p[i].conf >= 0.5)
+			oida(r, &p[i]);
+	/* se olvidan las muy viejas */
+	while (r->n_oidas > 0) {
+		int base = (r->pos_oidas - r->n_oidas + RT_OIDAS) % RT_OIDAS;
+		if (t - r->oidas[base].t <= OIDA_VIDA)
+			break;
+		r->n_oidas--;
+	}
+	int hechos = 0;
+	for (size_t i = 0; i < r->n_msgs; i++)
+		if (r->msgs[i].atendido == RT_AT_NO && leido(r, &r->msgs[i])) {
+			atiende(r, &r->msgs[i], RT_AT_LEE);
+			hechos++;
+		}
+	if (hechos)
+		quita_atendidos(r);
+	return hechos;
+}
+
 int rt_atender(struct rt_ritmo *r, double t, const char *user)
 {
 	(void)t;
@@ -891,7 +1130,7 @@ char *rt_resumen_txt(const struct rt_ritmo *r, bool en)
 	hms(dur, a, sizeof(a));
 	hms(r->habla_total, c, sizeof(c));
 	int pct = dur > 0 ? (int)(100.0 * r->habla_total / dur + 0.5) : 0;
-	int atendidos = r->at[RT_AT_HABLA] + r->at[RT_AT_VOZ] + r->at[RT_AT_BOTON] + r->at[RT_AT_CHAT];
+	int atendidos = r->at[RT_AT_HABLA] + r->at[RT_AT_VOZ] + r->at[RT_AT_BOTON] + r->at[RT_AT_CHAT] + r->at[RT_AT_LEE];
 	bcat(&b, en ? "Ritmotron by DarthPoti - stream summary\n\n" : "Ritmotron by DarthPoti - resumen del directo\n\n");
 	bcat(&b, en ? "Length: %s\nYou talked: %s (%d %%)\n" : "Duración: %s\nHablaste: %s (%d %%)\n", a, c, pct);
 	bcat(&b, en ? "Long silences (%d s or more): %d\n" : "Silencios largos (%d s o más): %d\n",
@@ -910,11 +1149,11 @@ char *rt_resumen_txt(const struct rt_ritmo *r, bool en)
 		bcat(&b, "\nChat: %d %s (más %d %s)\n", nmsg, nmsg == 1 ? "mensaje" : "mensajes", r->reacciones,
 		     r->reacciones == 1 ? "reacción rápida que no cuenta" : "reacciones rápidas que no cuentan");
 	bcat(&b,
-	     en ? "  Answered: %d (talking %d, saying their name %d, button %d, in chat %d)\n"
+	     en ? "  Answered: %d (reading them aloud %d, saying their name %d, button %d, in chat %d)\n"
 		  "  Unanswered: %d (questions, mentions or events: %d of %d)\n"
-		: "  Atendidos: %d (hablando %d, diciendo su nombre %d, botón %d, por el chat %d)\n"
+		: "  Atendidos: %d (leyéndolos en voz alta %d, diciendo su nombre %d, botón %d, por el chat %d)\n"
 		  "  Sin atender: %d (preguntas, menciones o eventos: %d de %d)\n",
-	     atendidos, r->at[RT_AT_HABLA], r->at[RT_AT_VOZ], r->at[RT_AT_BOTON], r->at[RT_AT_CHAT],
+	     atendidos, r->at[RT_AT_LEE] + r->at[RT_AT_HABLA], r->at[RT_AT_VOZ], r->at[RT_AT_BOTON], r->at[RT_AT_CHAT],
 	     r->at[RT_AT_CADUCA], r->prio_sin, r->prio_total);
 	for (int i = 0; i < r->n_sin_lista; i++)
 		bcat(&b, "  - %s\n", r->sin_lista[i]);

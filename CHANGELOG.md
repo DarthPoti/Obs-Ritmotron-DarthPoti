@@ -1,5 +1,14 @@
 # Historial de Ritmotron by DarthPoti
 
+## 1.0.0-beta.2 (sin publicar, tras la prueba de DarthPoti)
+- **Hablar es decir palabras**: el reconocedor de voz confirma 3 palabras seguidas antes de contar que hablas. Tararear, «mmm», toses, silbidos o ruidos ya no quitan el aviso de silencio. El semáforo lo enseña («suena, pero sin palabras»). Sin modelo de voz, hace falta más de 1 s de voz seguida.
+- **Los mensajes sin atender ya no desaparecen solo por hablar.** Nueva opción (de serie activada): se dan por atendidos cuando los **lees en voz alta**. Siguen valiendo ✓, «Todo atendido», contestar con @nombre y decir su nombre (modo voz).
+- **Los avisos suenan por una fuente propia, «Ritmotron · Avisos», en el Mezclador de audio** (volumen, silenciar y monitorización como cualquier fuente; se recuerdan al reiniciar OBS). Viene en «Solo monitorizar».
+- Nueva ventana **«Cómo oír los avisos solo en tus cascos»** (botón ¿Cómo? del panel) con los pasos y el estado de la comprobación; la guía (paso 4) lo explica también.
+- El pitido se comprueba solo (tono suave en tus cascos) al abrir OBS y al empezar una prueba, sin emitir; el resultado se guarda. Opción «Que suene igualmente aunque se cuele» (no recomendada).
+- Volumen del pitido de serie al 70 %.
+- Modelo de voz ajustado (frases de 6 s como máximo y búsqueda más corta) para que un sonido que no es habla no dispare la CPU; además, tope de CPU con descanso de 15 s.
+
 ## 1.0.0-beta.1 (sin publicar)
 - Panel acoplable (Paneles › Ritmotron) con el estilo de la gama Tron: semáforo con el tiempo que llevas callado (verde, ámbar, rojo), nivel del micro con la raya de voz, último aviso que parpadea al llegar, mensajes sin atender con botón ✓ y «Todo atendido», próximo recordatorio y estado del chat.
 - Ventana del resumen con gráfica minuto a minuto (voz, chat y avisos), resúmenes anteriores, «Abrir carpeta» y «Copiar texto». Se abre sola al acabar el directo (se puede quitar).

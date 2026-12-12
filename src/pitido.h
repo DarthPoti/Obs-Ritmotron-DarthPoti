@@ -30,6 +30,17 @@ int rt_pitido_probar(char *fuente, size_t fuente_size);
 void rt_pitido_probar_en_hilo(void);
 /* cambio de dispositivo: hay que volver a probar */
 void rt_pitido_olvidar_prueba(void);
+/* pone la fuente «Ritmotron · Avisos» en el mezclador (al acabar de cargar OBS) */
+void rt_pitido_preparar(void);
+/* OBS vacia la coleccion de escenas o se cierra: suelta la fuente */
+void rt_pitido_soltar(void);
+/* «Que suene igualmente» aunque se cuele en el directo */
+void rt_pitido_forzar(bool on);
+/* monitorizacion de la fuente (enum obs_monitoring_type) */
+int rt_pitido_monitorizacion(void);
+/* sin emitir: si no se sabe si se colaria, lo prueba solo (en otro hilo) */
+void rt_pitido_auto_probar(void);
+void rt_pitido_auto_probar_luego(void); /* lo mismo, dentro de 4 s */
 
 /* plugin-main.c: ¿emitiendo o grabando? */
 bool rt_en_directo(void);

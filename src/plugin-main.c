@@ -141,6 +141,13 @@ static void menu_anadir(void *data)
 	}
 }
 
+static void menu_cascos(void *data)
+{
+	(void)data;
+	if (!rt_qt_cascos_show())
+		blog(LOG_WARNING, "[Ritmotron] la ayuda de los cascos no está disponible (falta la parte Qt)");
+}
+
 static void menu_resumen(void *data)
 {
 	(void)data;
@@ -214,6 +221,8 @@ static void primera_vez_panel(void)
 	const char *res = getenv("RITMOTRON_ABRIR_RESUMEN");
 	if (res)
 		rt_qt_resumen_show(strcmp(res, "guardado") == 0 ? 0 : -1);
+	if (getenv("RITMOTRON_ABRIR_CASCOS"))
+		rt_qt_cascos_show();
 	if (getenv("RITMOTRON_ABRIR_FILTROS"))
 		rt_core_api_get()->abrir_ajustes();
 }
@@ -242,13 +251,19 @@ static void on_frontend(enum obs_frontend_event ev, void *data)
 		break;
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
 		escena_actual();
+		rt_pitido_preparar();
+		rt_pitido_auto_probar_luego();
 		primera_vez_panel();
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP:
+		rt_pitido_soltar();
 		break;
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
 		escena_actual();
-		rt_pitido_olvidar_prueba();
+		rt_pitido_preparar();
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
+		rt_pitido_soltar();
 		rt_pitido_liberar();
 		break;
 	default:
@@ -286,6 +301,7 @@ void obs_module_post_load(void)
 	rt_menu_add(obs_module_text("Menu.Sub.Panel"), obs_module_text("Menu.Panel"), -1, menu_panel, NULL);
 	rt_menu_add(obs_module_text("Menu.Sub.Anadir"), obs_module_text("Menu.Anadir"), -1, menu_anadir, NULL);
 	rt_menu_add(obs_module_text("Menu.Sub.Resumen"), obs_module_text("Menu.Resumen"), -1, menu_resumen, NULL);
+	rt_menu_add(obs_module_text("Menu.Sub.Cascos"), obs_module_text("Menu.Cascos"), -1, menu_cascos, NULL);
 	menu_pausa = rt_menu_add(obs_module_text("Menu.Sub.Pausa"), obs_module_text("Menu.Pausa"), 0,
 				 menu_alternar_pausa, NULL);
 	rt_updater_init();
