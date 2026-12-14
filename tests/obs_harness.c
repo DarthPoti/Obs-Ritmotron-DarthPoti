@@ -301,6 +301,9 @@ int main(int argc, char **argv)
 	obs_data_set_string(fs, "mis_cuentas", "DarthPoti");
 	obs_data_set_bool(fs, "modo_voz", strcmp(modo, "normal") == 0 && getenv("RT_MODELO") && getenv("RT_MODO_VOZ"));
 	obs_data_set_string(fs, "modelo", getenv("RT_MODELO") ? getenv("RT_MODELO") : "");
+	/* beta 3: salida propia de los avisos */
+	if (getenv("RT_SALIDA"))
+		obs_data_set_string(fs, "salida_avisos", getenv("RT_SALIDA"));
 	obs_source_t *filt = obs_source_create_private("ritmotron_audio_filter", "Ritmotron", fs);
 	if (!filt) {
 		printf("no se pudo crear el filtro\n");

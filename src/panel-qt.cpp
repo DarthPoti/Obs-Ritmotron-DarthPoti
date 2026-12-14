@@ -29,6 +29,7 @@
 #include <QPushButton>
 #include <QRect>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QTimer>
 #include <QToolTip>
 #include <QUrl>
@@ -331,7 +332,7 @@ public:
 	{
 		setWindowTitle(T("Cascos.Titulo"));
 		setStyleSheet(kSheet);
-		resize(560, 620);
+		resize(560, 720);
 		auto *v = new QVBoxLayout(this);
 		v->setContentsMargins(16, 14, 16, 14);
 		v->setSpacing(10);
@@ -344,6 +345,31 @@ public:
 		estado = new QLabel();
 		estado->setWordWrap(true);
 		v->addWidget(estado);
+		/* beta 3: por que salida suenan los avisos */
+		auto *sh = new QHBoxLayout();
+		auto *sl = new QLabel(QString("<b>%1</b>").arg(esc(T("Salida"))));
+		sh->addWidget(sl);
+		salida = new QComboBox();
+		salida->setToolTip(T("Salida.Ayuda"));
+		salida->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+		salida->setMinimumContentsLength(18);
+		sh->addWidget(salida, 1);
+		auto *recarga = new QPushButton(QString::fromUtf8("\u21bb"));
+		recarga->setToolTip(T("Salida.Recargar"));
+		recarga->setFixedWidth(34);
+		sh->addWidget(recarga);
+		v->addLayout(sh);
+		auto *sa = new QLabel(T("Salida.Ayuda"));
+		sa->setWordWrap(true);
+		sa->setObjectName("hint");
+		v->addWidget(sa);
+		llena_salidas();
+		connect(salida, QOverload<int>::of(&QComboBox::activated), this, [this](int i) {
+			QByteArray id = salida->itemData(i).toString().toUtf8();
+			A->set_salida(id.constData());
+			pinta();
+		});
+		connect(recarga, &QPushButton::clicked, this, [this]() { llena_salidas(); });
 		auto *scroll = new QScrollArea();
 		scroll->setWidgetResizable(true);
 		scroll->setFrameShape(QFrame::NoFrame);
@@ -375,7 +401,28 @@ public:
 
 private:
 	QLabel *estado;
+	QComboBox *salida;
 	QTimer reloj;
+	void llena_salidas()
+	{
+		rt_ui_salida l[48];
+		int n = A->salidas(l, 48);
+		QString elegida = u8(A->salida());
+		QSignalBlocker bloquea(salida);
+		salida->clear();
+		int sel = -1;
+		for (int i = 0; i < n; i++) {
+			salida->addItem(u8(l[i].nombre), u8(l[i].id));
+			if (u8(l[i].id) == elegida)
+				sel = i;
+		}
+		if (sel < 0 && !elegida.isEmpty()) {
+			/* la elegida no esta conectada ahora */
+			salida->addItem(QString(T("Salida.NoEsta")).arg(elegida), elegida);
+			sel = salida->count() - 1;
+		}
+		salida->setCurrentIndex(sel < 0 ? 0 : sel);
+	}
 	void pinta()
 	{
 		if (!isVisible() && estado->text().size())
@@ -386,12 +433,17 @@ private:
 		QString st = e.pitido_estado == 0 ? T("Cascos.EstadoOk")
 			     : e.pitido_estado == 1 ? QString(T("Cascos.EstadoDuda")).arg(esc(u8(e.pitido_info)))
 						    : QString(T("Cascos.EstadoFuga")).arg(esc(u8(e.pitido_info)));
-		QString mon = e.pitido_monitor == 1   ? T("Cascos.MonSolo")
+		QString mon = e.pitido_monitor == 3   ? QString(T("Cascos.MonSalida")).arg(esc(u8(e.salida_nombre)))
+			      : e.pitido_monitor == 1 ? T("Cascos.MonSolo")
 			      : e.pitido_monitor == 2 ? T("Cascos.MonEmitir")
 						      : T("Cascos.MonNo");
+		QString err;
+		if (e.pitido_monitor == 3 && e.salida_error[0])
+			err = QString("<br><b style=\"color:%1;\">%2</b>")
+				      .arg(kAmbar, esc(QString(T("Cascos.SalidaError")).arg(u8(e.salida_error))));
 		estado->setText(QString("<div style=\"background:#1a212b;border:1px solid #263041;padding:8px;\">"
-					"<b style=\"color:%1;\">● %2</b><br>%3</div>")
-					.arg(col, st, QString(T("Cascos.Fuente")).arg(esc(u8(e.fuente_avisos)), mon)));
+					"<b style=\"color:%1;\">● %2</b><br>%3%4</div>")
+					.arg(col, st, QString(T("Cascos.Fuente")).arg(esc(u8(e.fuente_avisos)), mon), err));
 	}
 };
 
@@ -684,6 +736,10 @@ private:
 				pitido->setText(QString("<b style=\"color:%1;\">%2</b> %3")
 							.arg(kAmbar, esc(T("Panel.PitidoMudo")),
 							     esc(QString(T("Panel.PitidoMudoAyuda")).arg(u8(e.fuente_avisos)))));
+			else if (e.pitido_monitor == 3)
+				pitido->setText(QString("<span style=\"color:%1;\">🔊</span> %2")
+							.arg(kVerde, esc(QString(T("Panel.PitidoSalida"))
+										 .arg(u8(e.salida_nombre)))));
 			else
 				pitido->setText(QString("<span style=\"color:%1;\">🔊</span> %2")
 							.arg(kVerde, esc(QString(T(e.pitido_monitor == 2 ? "Panel.PitidoEmite"

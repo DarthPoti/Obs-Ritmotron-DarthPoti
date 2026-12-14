@@ -16,7 +16,7 @@
 extern "C" {
 #endif
 
-#define RT_UI_ABI 2
+#define RT_UI_ABI 3
 #define RT_UI_PEND 10
 #define RT_UI_MIN (24 * 60)
 
@@ -77,6 +77,15 @@ struct rt_ui_estado {
 	int pitido_monitor;   /* monitorizacion de la fuente de avisos: 0 no, 1 solo monitorizar, 2 monitorizar y emitir */
 	bool pitido_forzar;   /* «Que suene igualmente» */
 	char fuente_avisos[96]; /* nombre de la fuente de avisos en el mezclador */
+	/* beta 3: salida propia de los avisos (pitido_monitor = 3) */
+	char salida_nombre[160]; /* "" = monitorizacion de OBS; "default" = la del sistema */
+	char salida_error[160];  /* ultimo fallo al sonar por ella */
+};
+
+/* Una salida de audio para los avisos */
+struct rt_ui_salida {
+	char nombre[160];
+	char id[256]; /* "" = monitorizacion de OBS, "default" = la del sistema */
 };
 
 /* Un resumen: el del directo de ahora (o el ultimo) o uno guardado */
@@ -115,6 +124,10 @@ struct rt_core_api {
 	void (*check_updates)(void);
 	/* ruta absoluta de un archivo de data/ del plugin */
 	bool (*data_path)(const char *rel, char *out, size_t n);
+	/* beta 3: salida de los avisos */
+	int (*salidas)(struct rt_ui_salida *out, int max); /* devuelve cuantas */
+	const char *(*salida)(void);                       /* id elegido */
+	void (*set_salida)(const char *id);
 };
 
 #if defined(_WIN32) && defined(CT_GUIDE_DLL)

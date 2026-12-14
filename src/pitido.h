@@ -36,7 +36,12 @@ void rt_pitido_preparar(void);
 void rt_pitido_soltar(void);
 /* «Que suene igualmente» aunque se cuele en el directo */
 void rt_pitido_forzar(bool on);
-/* monitorizacion de la fuente (enum obs_monitoring_type) */
+/* salida propia de los avisos: "" = monitorizacion de OBS, "default" = la del
+ * sistema, o un id de obs_enum_audio_monitoring_devices */
+bool rt_pitido_salida(const char *id); /* true si ha cambiado */
+/* nombre de la salida elegida ("" si es la monitorizacion) y ultimo error al tocar */
+void rt_pitido_salida_info(char *nombre, size_t nombre_size, char *error, size_t error_size);
+/* monitorizacion de la fuente (enum obs_monitoring_type); 3 = salida propia */
 int rt_pitido_monitorizacion(void);
 /* sin emitir: si no se sabe si se colaria, lo prueba solo (en otro hilo) */
 void rt_pitido_auto_probar(void);

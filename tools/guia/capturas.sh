@@ -47,7 +47,7 @@ for L in ${LANGS:-es-ES en-US}; do
   sleep 14; coloca_panel; sleep 6
   recorta "$(ventana Ritmotron)" "$OUT/$l-panel-pitido.png"
   C=$(xdotool search --onlyvisible --name "(solo en tus cascos|only in your headphones)" 2>/dev/null | head -1 || true)
-  [ -n "$C" ] && { xdotool windowmove "$C" 10 10; xdotool windowsize "$C" 560 640; sleep 1; recorta "$C" "$OUT/$l-cascos.png"; }
+  [ -n "$C" ] && { xdotool windowmove "$C" 10 10; xdotool windowsize "$C" 560 760; sleep 1; recorta "$C" "$OUT/$l-cascos.png"; }
   sleep 14
   # C: filtros del micro, panel en pausa y resumen guardado
   (RESUMEN_DEMO="$ROOT/build/resumen_demo" RITMOTRON_EXTRA_ENV="RITMOTRON_ABRIR_FILTROS=1 RITMOTRON_DEMO_PAUSA=3" \

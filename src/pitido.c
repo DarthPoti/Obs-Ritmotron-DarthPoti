@@ -28,6 +28,7 @@
 #include <math.h>
 #include <string.h>
 #include "pitido.h"
+#include "salida.h"
 #include "atomico.h"
 
 #define RATE 48000
@@ -59,6 +60,20 @@ static struct {
 	char prueba_firma[1024]; /* dispositivos con los que se probo */
 	char fuga_texto[256];
 	bool forzar;  /* «Que suene igualmente» aunque se cuele */
+	/* salida elegida (beta 3): "" = monitorizacion de OBS */
+	char salida[256];
+	char salida_nombre[160];
+	char salida_error[160];
+	/* hilo que toca por la salida elegida */
+	pthread_t s_th;
+	bool s_th_ok;
+	volatile bool s_stop;
+	os_event_t *s_ev;
+	float *s_muestras; /* pendiente de tocar (lo suelta el hilo) */
+	size_t s_n;
+	float s_vol;
+	char s_id[256];
+	volatile long tocando;
 	volatile long soltada; /* OBS esta vaciando la coleccion o cerrando: no se crea otra */
 	bool cargado; /* fuente-avisos.json leido */
 	int mon_guardado; /* -1 = nunca cambiado */
@@ -251,7 +266,19 @@ static bool busca_mia(void *data, obs_source_t *src)
 
 /* crea (o recupera) la fuente y la pone en un canal libre (se puede llamar
  * varias veces; desde cualquier hilo) */
+static pthread_mutex_t fuente_mtx = PTHREAD_MUTEX_INITIALIZER;
+static bool asegura_fuente_dentro(void);
+
+/* dos hilos a la vez (una prueba y un aviso) no deben crear dos fuentes */
 static bool asegura_fuente(void)
+{
+	pthread_mutex_lock(&fuente_mtx);
+	bool ok = asegura_fuente_dentro();
+	pthread_mutex_unlock(&fuente_mtx);
+	return ok;
+}
+
+static bool asegura_fuente_dentro(void)
 {
 	carga_json();
 	if (rt_atomico_leer(&P.soltada))
@@ -331,8 +358,67 @@ void rt_pitido_forzar(bool on)
 	P.forzar = on;
 }
 
+struct nombre_salida {
+	const char *id;
+	char *nombre;
+	size_t size;
+};
+
+static bool nombre_cb(void *data, const char *name, const char *id)
+{
+	struct nombre_salida *b = data;
+	if (id && strcmp(id, b->id) == 0) {
+		snprintf(b->nombre, b->size, "%s", name ? name : id);
+		return false;
+	}
+	return true;
+}
+
+bool rt_pitido_salida(const char *id)
+{
+	if (!id)
+		id = "";
+	pthread_mutex_lock(&P.mtx);
+	bool igual = strcmp(P.salida, id) == 0;
+	pthread_mutex_unlock(&P.mtx);
+	if (igual && (P.salida_nombre[0] || !id[0]))
+		return false;
+	char nombre[160] = "";
+	if (id[0]) {
+		struct nombre_salida b = {id, nombre, sizeof(nombre)};
+		if (strcmp(id, "default") != 0)
+			obs_enum_audio_monitoring_devices(nombre_cb, &b);
+		if (!nombre[0])
+			snprintf(nombre, sizeof(nombre), "%s", strcmp(id, "default") == 0 ? obs_module_text("Salida.Defecto") : id);
+	}
+	pthread_mutex_lock(&P.mtx);
+	snprintf(P.salida, sizeof(P.salida), "%s", id);
+	snprintf(P.salida_nombre, sizeof(P.salida_nombre), "%s", nombre);
+	P.salida_error[0] = 0;
+	pthread_mutex_unlock(&P.mtx);
+	if (!igual) {
+		if (id[0])
+			blog(LOG_INFO, "[Ritmotron] los avisos suenan por la salida «%s»", nombre);
+		else
+			blog(LOG_INFO, "[Ritmotron] los avisos suenan por la monitorización de OBS");
+	}
+	return !igual;
+}
+
+void rt_pitido_salida_info(char *nombre, size_t nombre_size, char *error, size_t error_size)
+{
+	pthread_mutex_lock(&P.mtx);
+	if (nombre && nombre_size)
+		snprintf(nombre, nombre_size, "%s", P.salida_nombre);
+	if (error && error_size)
+		snprintf(error, error_size, "%s", P.salida_error);
+	pthread_mutex_unlock(&P.mtx);
+}
+
 int rt_pitido_monitorizacion(void)
 {
+	if (P.salida[0])
+		return 3; /* salida propia: no depende de la monitorizacion */
 	if (!P.fuente)
 		return P.mon_guardado >= 0 ? P.mon_guardado : OBS_MONITORING_TYPE_MONITOR_ONLY;
 	return (int)obs_source_get_monitoring_type(P.fuente);
@@ -346,7 +432,16 @@ void rt_pitido_liberar(void)
 	for (int i = 0; i < 40 && P.probando; i++)
 		os_sleep_ms(50);
 	suelta_fuente();
+	if (P.s_th_ok) {
+		P.s_stop = true;
+		os_event_signal(P.s_ev);
+		pthread_join(P.s_th, NULL); /* como mucho lo que dura un aviso */
+		os_event_destroy(P.s_ev);
+		P.s_th_ok = false;
+	}
 	pthread_mutex_lock(&P.mtx);
+	bfree(P.s_muestras);
+	P.s_muestras = NULL;
 	bfree(P.muestras);
 	P.muestras = NULL;
 	P.n = P.pos = 0;
@@ -402,10 +497,73 @@ static size_t sonido(int tipo, float *m)
 	return at < MAX_MUESTRAS ? at : MAX_MUESTRAS;
 }
 
+static void *salida_hilo(void *d)
+{
+	(void)d;
+	os_set_thread_name("ritmotron-salida");
+	while (!P.s_stop) {
+		os_event_timedwait(P.s_ev, 500);
+		pthread_mutex_lock(&P.mtx);
+		float *m = P.s_muestras;
+		size_t n = P.s_n;
+		float vol = P.s_vol;
+		char id[256];
+		snprintf(id, sizeof(id), "%s", P.s_id);
+		P.s_muestras = NULL;
+		pthread_mutex_unlock(&P.mtx);
+		if (!m)
+			continue;
+		(void)rt_atomico_poner(&P.tocando, 1);
+		char err[160] = "";
+		bool ok = rt_salida_tocar(id, m, n, RATE, vol, err, sizeof(err));
+		(void)rt_atomico_poner(&P.tocando, 0);
+		pthread_mutex_lock(&P.mtx);
+		snprintf(P.salida_error, sizeof(P.salida_error), "%s", ok ? "" : err);
+		pthread_mutex_unlock(&P.mtx);
+		if (!ok)
+			blog(LOG_WARNING, "[Ritmotron] el aviso no ha sonado por «%s»: %s", id, err);
+		bfree(m);
+	}
+	return NULL;
+}
+
+/* toca por la salida elegida (en su hilo: abrir un dispositivo puede tardar) */
+static void suena_salida(float *m, size_t n, float vol)
+{
+	if (!P.s_th_ok) {
+		os_event_init(&P.s_ev, OS_EVENT_TYPE_AUTO);
+		P.s_stop = false;
+		P.s_th_ok = pthread_create(&P.s_th, NULL, salida_hilo, NULL) == 0;
+		if (!P.s_th_ok) {
+			os_event_destroy(P.s_ev);
+			bfree(m);
+			return;
+		}
+	}
+	/* el volumen y el silencio de la fuente del mezclador tambien valen aqui */
+	if (P.fuente) {
+		vol *= obs_source_get_volume(P.fuente);
+		if (obs_source_muted(P.fuente))
+			vol = 0.0f;
+	}
+	pthread_mutex_lock(&P.mtx);
+	bfree(P.s_muestras); /* si habia otro esperando, gana el nuevo */
+	P.s_muestras = m;
+	P.s_n = n;
+	P.s_vol = vol;
+	snprintf(P.s_id, sizeof(P.s_id), "%s", P.salida);
+	pthread_mutex_unlock(&P.mtx);
+	os_event_signal(P.s_ev);
+}
+
 static void suena(int tipo)
 {
 	float *m = bzalloc(sizeof(float) * MAX_MUESTRAS);
 	size_t n = sonido(tipo, m);
+	if (P.salida[0]) {
+		suena_salida(m, n, tipo == RT_SONIDO_SONDA ? 0.5f : P.volumen);
+		return;
+	}
 	pthread_mutex_lock(&P.mtx);
 	bfree(P.muestras);
 	P.muestras = m;
@@ -480,6 +638,8 @@ static int comprobar(char *fuente, size_t fuente_size, struct dstr *firma)
 {
 	const char *mon_name = NULL, *mon_id = NULL;
 	obs_get_audio_monitoring_device(&mon_name, &mon_id);
+	if (P.salida[0])
+		mon_id = P.salida; /* suena por la salida elegida, no por la monitorizacion */
 	struct busca b = {.mon_id = mon_id, .estado = RT_PITIDO_OK};
 	dstr_copy(&b.firma, mon_id && *mon_id ? mon_id : "default");
 	obs_enum_sources(busca_cb, &b);
@@ -547,7 +707,8 @@ bool rt_pitido_sonar(int tipo)
 	}
 	if (!asegura_fuente())
 		return false;
-	if (obs_source_muted(P.fuente) || obs_source_get_monitoring_type(P.fuente) == OBS_MONITORING_TYPE_NONE)
+	if (obs_source_muted(P.fuente) ||
+	    (!P.salida[0] && obs_source_get_monitoring_type(P.fuente) == OBS_MONITORING_TYPE_NONE))
 		blog(LOG_WARNING, "[Ritmotron] la fuente «%s» está %s: el pitido no se oirá",
 		     obs_source_get_name(P.fuente), obs_source_muted(P.fuente) ? "silenciada en el mezclador"
 										 : "sin monitorización");
@@ -622,10 +783,33 @@ static bool sonda_enum(void *data, obs_source_t *src)
 	return true;
 }
 
+static int probar_dentro(char *texto, size_t texto_size);
+static pthread_mutex_t prueba_mtx = PTHREAD_MUTEX_INITIALIZER;
+
+/* una sola prueba a la vez (abrir los ajustes, el panel y el arranque pueden pedirla juntos) */
 int rt_pitido_probar(char *texto, size_t texto_size)
 {
-	if (!P.iniciado || P.probando)
+	if (!P.iniciado)
 		return RT_PITIDO_DUDA;
+	pthread_mutex_lock(&prueba_mtx);
+	bool ocupado = P.probando;
+	P.probando = true;
+	pthread_mutex_unlock(&prueba_mtx);
+	if (ocupado) {
+		/* la que ya va dira el resultado */
+		for (int i = 0; i < 40 && P.probando; i++)
+			os_sleep_ms(50);
+		return rt_pitido_comprobar(texto, texto_size);
+	}
+	int st = probar_dentro(texto, texto_size);
+	pthread_mutex_lock(&prueba_mtx);
+	P.probando = false;
+	pthread_mutex_unlock(&prueba_mtx);
+	return st;
+}
+
+static int probar_dentro(char *texto, size_t texto_size)
+{
 	if (rt_en_directo()) {
 		/* emitiendo o grabando no se prueba: solo suena si ya se sabe que es seguro */
 		int st = rt_pitido_comprobar(texto, texto_size);
@@ -647,13 +831,13 @@ int rt_pitido_probar(char *texto, size_t texto_size)
 		dstr_free(&firma);
 		return RT_PITIDO_DUDA;
 	}
-	P.probando = true;
 	P.sonda_n = 0;
 	memset(P.sonda_e, 0, sizeof(P.sonda_e));
 	memset(P.sonda_tot, 0, sizeof(P.sonda_tot));
 	obs_enum_sources(sonda_enum, NULL);
 	suena(RT_SONIDO_SONDA);
-	os_sleep_ms(1100); /* 0,6 s de tono + retraso del monitor y de la captura */
+	/* 0,6 s de tono + retraso del monitor y de la captura (abrir otra salida tarda algo mas) */
+	os_sleep_ms(P.salida[0] ? 1600 : 1100);
 	int estado = RT_PITIDO_OK;
 	char quien[256] = "";
 	for (int i = 0; i < P.sonda_n; i++) {
@@ -677,7 +861,6 @@ int rt_pitido_probar(char *texto, size_t texto_size)
 	snprintf(P.prueba_firma, sizeof(P.prueba_firma), "%s", firma.array ? firma.array : "");
 	dstr_free(&firma);
 	snprintf(P.fuga_texto, sizeof(P.fuga_texto), "%s", quien);
-	P.probando = false;
 	guarda_json();
 	if (texto && texto_size)
 		snprintf(texto, texto_size, "%s", quien);

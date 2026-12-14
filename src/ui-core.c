@@ -275,6 +275,38 @@ static bool data_path(const char *rel, char *out, size_t n)
 	return ok;
 }
 
+/* ---------- salidas de audio para los avisos ---------- */
+
+struct lista_salidas {
+	struct rt_ui_salida *out;
+	int n, max;
+};
+
+static void pon_salida(struct lista_salidas *l, const char *nombre, const char *id)
+{
+	if (l->n >= l->max)
+		return;
+	snprintf(l->out[l->n].nombre, sizeof(l->out[l->n].nombre), "%s", nombre);
+	snprintf(l->out[l->n].id, sizeof(l->out[l->n].id), "%s", id);
+	l->n++;
+}
+
+static bool salida_cb(void *data, const char *name, const char *id)
+{
+	if (id && *id && strcmp(id, "default") != 0)
+		pon_salida(data, name ? name : id, id);
+	return true;
+}
+
+static int salidas(struct rt_ui_salida *out, int max)
+{
+	struct lista_salidas l = {out, 0, max};
+	pon_salida(&l, obs_module_text("Salida.Monitor"), "");
+	pon_salida(&l, obs_module_text("Salida.Defecto"), "default");
+	obs_enum_audio_monitoring_devices(salida_cb, &l);
+	return l.n;
+}
+
 static const struct rt_core_api api = {
 	RT_UI_ABI,
 	text,
@@ -294,6 +326,9 @@ static const struct rt_core_api api = {
 	open_guide,
 	check_updates,
 	data_path,
+	salidas,
+	ritmotron_ui_salida,
+	ritmotron_ui_set_salida,
 };
 
 const struct rt_core_api *rt_core_api_get(void)

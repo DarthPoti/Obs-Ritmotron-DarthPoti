@@ -52,6 +52,22 @@ if [ -n "${RT_PULSE_PLUGIN:-}" ]; then
   caso "audio del escritorio captura los cascos: no suena" fuga davefx RT_MONITOR=cascos
   caso "monitorización predeterminada: no suena hasta probar y la prueba ve la fuga" duda davefx
   caso "monitorización a otro dispositivo: suena" seguro davefx RT_MONITOR=otra
+  # beta 3: salida propia de los avisos, distinta de la monitorizacion
+  parec -d otra.monitor --format=s16le --rate=16000 --channels=1 > "$W/otra.raw" & REC=$!
+  caso "salida propia «otra» (la monitorización la captura el escritorio): suena por «otra»" seguro davefx RT_MONITOR=cascos RT_SALIDA=otra
+  kill $REC 2>/dev/null; wait $REC 2>/dev/null
+  python3 - "$W/otra.raw" <<'PY' || fallos=$((fallos+1))
+import array, math, sys
+a = array.array('h', open(sys.argv[1], 'rb').read())
+bloques = [math.sqrt(sum(x*x for x in a[i:i+800]) / 800) / 32768 for i in range(0, len(a) - 800, 800)]
+sonando, pitidos = False, 0
+for b in bloques:
+    if b > 0.01 and not sonando: pitidos += 1
+    sonando = b > 0.005
+print(f"en la salida «otra»: {pitidos} pitidos en {len(a)/16000:.0f} s")
+sys.exit(0 if pitidos >= 2 else 1)
+PY
+  caso "salida propia que captura el escritorio: no suena" fuga davefx RT_MONITOR=otra RT_SALIDA=cascos
 else
   echo "(sin RT_PULSE_PLUGIN: se saltan las pruebas de fuga)"
 fi

@@ -7,13 +7,13 @@ Plugin de OBS Studio que te avisa **solo a ti** del ritmo de tu directo:
 - cuando toca un **recordatorio** (beber agua, estirar, el !discord...), esperando a que acabes la frase;
 - y al acabar el directo te deja un **resumen**: cuánto hablaste, silencios más largos y mensajes que se quedaron sin respuesta.
 
-Nada de esto sale en el directo: el pitido suena por la fuente **«Ritmotron · Avisos»** del Mezclador de audio, en **Solo monitorizar** (tus cascos), y Ritmotron comprueba antes que ninguna captura de «Audio del escritorio» lo pueda meter en la emisión. Si no puede asegurarlo, no suena y el panel te explica cómo arreglarlo (botón **¿Cómo?**).
+Nada de esto sale en el directo: el pitido suena por la fuente **«Ritmotron · Avisos»** del Mezclador de audio, en **Solo monitorizar** (tus cascos), o por la **salida de audio que elijas** solo para los avisos (desplegable «Salida de los avisos»), y Ritmotron comprueba antes que ninguna captura de «Audio del escritorio» lo pueda meter en la emisión. Si no puede asegurarlo, no suena y el panel te explica cómo arreglarlo (botón **¿Cómo?**).
 
 **Hablar es decir palabras**: con el reconocedor de voz incluido (en tu equipo, sin internet) hacen falta 3 palabras seguidas; tararear, «mmm», toses o ruidos no te quitan el aviso de silencio. Y **hablar de otra cosa no da por contestado un mensaje**: sale de «Sin atender» cuando lo lees en voz alta (opcional), con ✓, contestando con @nombre o diciendo su nombre.
 
 <p align="center"><img src="assets/ritmotron-social-1280x640.png" alt="Ritmotron by DarthPoti" width="640"></p>
 
-**Estado: 1.0.0-beta.2, sin publicar.** Ver [docs/BETA2.md](docs/BETA2.md), [docs/FASE1.md](docs/FASE1.md) y [CHANGELOG.md](CHANGELOG.md).
+**Estado: 1.0.0-beta.3 (beta pública).** Descárgala en [Releases](https://github.com/DarthPoti/Obs-Ritmotron-DarthPoti/releases). Ver [docs/BETA3.md](docs/BETA3.md), [docs/BETA2.md](docs/BETA2.md), [docs/FASE1.md](docs/FASE1.md) y [CHANGELOG.md](CHANGELOG.md).
 
 Autor: DarthPoti · Licencia GPL-3.0-or-later · Windows, macOS y Linux · OBS 30 o posterior.
 

@@ -2,7 +2,7 @@
 ; Copyright (C) 2026 DarthPoti
 ; SPDX-License-Identifier: GPL-3.0-or-later
 ;
-; makensis -DVERSION=1.0.0-beta.2 -DPKG=<carpeta del paquete> -DOUTFILE=<exe> ritmotron.nsi
+; makensis -DVERSION=1.0.0-beta.3 -DPKG=<carpeta del paquete> -DOUTFILE=<exe> ritmotron.nsi
 ; El panel y la guía (ritmotron-ui.dll) van dentro de data\; libvosk.dll (modo voz) junto a ritmotron.dll.
 
 !define CP_ID     "ritmotron"

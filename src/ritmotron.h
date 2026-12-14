@@ -24,6 +24,8 @@ void ritmotron_ui_prueba(bool on); /* prueba manual de todos los filtros */
 int ritmotron_ui_atender(const char *user);
 bool ritmotron_ui_resumen_actual(struct rt_ui_resumen *out);
 void ritmotron_ui_set_resumen_auto(bool on);
+void ritmotron_ui_set_salida(const char *id); /* salida de los avisos en todos los filtros */
+const char *ritmotron_ui_salida(void);        /* la elegida ("" = monitorizacion de OBS) */
 /* micro del primer filtro (con referencia: obs_source_release) o NULL */
 obs_source_t *ritmotron_ui_fuente(void);
 /* ui-core.c */

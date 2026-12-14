@@ -623,6 +623,7 @@ static void rt_update(void *data, obs_data_t *s)
 
 	rt_pitido_volumen((float)obs_data_get_int(s, "volumen") / 100.0f);
 	rt_pitido_forzar(obs_data_get_bool(s, "pitido_siempre"));
+	rt_pitido_salida(obs_data_get_string(s, "salida_avisos"));
 	actualiza_conexiones(rt, s);
 	actualiza_voz(rt, modo_voz, c.habla_palabras || c.leer_atiende, obs_data_get_string(s, "modelo"));
 	os_event_signal(rt->ev);
@@ -639,6 +640,7 @@ static void rt_defaults(obs_data_t *s)
 	obs_data_set_default_bool(s, "pitido", true);
 	obs_data_set_default_int(s, "volumen", 70);
 	obs_data_set_default_bool(s, "pitido_siempre", false);
+	obs_data_set_default_string(s, "salida_avisos", ""); /* "" = monitorizacion de OBS */
 	obs_data_set_default_bool(s, "pausa_mute", true);
 	obs_data_set_default_string(s, "escenas_pausa", "");
 	obs_data_set_default_bool(s, "avisar_chat", true);
@@ -658,6 +660,51 @@ static void rt_defaults(obs_data_t *s)
 	char *model = obs_module_file("modelo-es");
 	obs_data_set_default_string(s, "modelo", model ? model : "");
 	bfree(model);
+}
+
+/* lista de salidas: la monitorizacion de OBS, la del sistema y cada dispositivo */
+static bool salida_cb(void *data, const char *name, const char *id)
+{
+	obs_property_t *p = data;
+	if (id && *id && strcmp(id, "default") != 0)
+		obs_property_list_add_string(p, name ? name : id, id);
+	return true;
+}
+
+static void llena_salidas(obs_property_t *p)
+{
+	obs_property_list_add_string(p, T_("Salida.Monitor"), "");
+	obs_property_list_add_string(p, T_("Salida.Defecto"), "default");
+	obs_enum_audio_monitoring_devices(salida_cb, p);
+}
+
+static void pon_estado_pitido(obs_properties_t *props)
+{
+	obs_property_t *e = obs_properties_get(props, "pitido_estado");
+	if (!e)
+		return;
+	char f[256];
+	int st = rt_pitido_comprobar(f, sizeof(f));
+	struct dstr t = {0};
+	dstr_printf(&t, st == RT_PITIDO_FUGA ? T_("Pitido.Fuga") : st == RT_PITIDO_DUDA ? T_("Pitido.Duda")
+										: T_("Pitido.Ok"),
+		    f);
+	obs_property_set_description(e, t.array);
+	obs_property_text_set_info_type(e, st == RT_PITIDO_FUGA   ? OBS_TEXT_INFO_ERROR
+					   : st == RT_PITIDO_DUDA ? OBS_TEXT_INFO_WARNING
+								  : OBS_TEXT_INFO_NORMAL);
+	dstr_free(&t);
+}
+
+static bool salida_cambia(obs_properties_t *props, obs_property_t *p, obs_data_t *settings)
+{
+	(void)p;
+	/* OBS tambien llama aqui al abrir los ajustes: solo se prueba si cambia */
+	bool cambia = rt_pitido_salida(obs_data_get_string(settings, "salida_avisos"));
+	pon_estado_pitido(props);
+	if (cambia && !rt_en_directo())
+		rt_pitido_auto_probar_luego();
+	return cambia;
 }
 
 static bool b_probar(obs_properties_t *props, obs_property_t *p, void *data)
@@ -775,6 +822,10 @@ static obs_properties_t *rt_properties(void *data)
 										 : OBS_TEXT_INFO_WARNING);
 		dstr_free(&t);
 	}
+	p = obs_properties_add_list(g, "salida_avisos", T_("Salida"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+	obs_property_set_long_description(p, T_("Salida.Ayuda"));
+	llena_salidas(p);
+	obs_property_set_modified_callback(p, salida_cambia);
 	obs_properties_add_button(g, "b_probar", T_("ProbarPitido"), b_probar);
 	p = obs_properties_add_bool(g, "pitido_siempre", T_("PitidoSiempre"));
 	obs_property_set_long_description(p, T_("PitidoSiempre.Ayuda"));
@@ -949,6 +1000,7 @@ void ritmotron_ui_estado(struct rt_ui_estado *e)
 	e->pitido_estado = rt_pitido_comprobar(f, sizeof(f));
 	snprintf(e->pitido_info, sizeof(e->pitido_info), "%s", f);
 	e->pitido_monitor = rt_pitido_monitorizacion();
+	rt_pitido_salida_info(e->salida_nombre, sizeof(e->salida_nombre), e->salida_error, sizeof(e->salida_error));
 	snprintf(e->fuente_avisos, sizeof(e->fuente_avisos), "%s", obs_module_text("Fuente.Avisos"));
 
 	pthread_mutex_lock(&vivos_mtx);
@@ -1170,6 +1222,37 @@ static void f_resumen_auto(struct ritmotron *rt, void *d)
 void ritmotron_ui_set_resumen_auto(bool on)
 {
 	para_todos(f_resumen_auto, &on);
+}
+
+static void f_salida(struct ritmotron *rt, void *d)
+{
+	obs_data_t *s = obs_source_get_settings(rt->source);
+	obs_data_set_string(s, "salida_avisos", (const char *)d);
+	obs_data_release(s);
+}
+
+void ritmotron_ui_set_salida(const char *id)
+{
+	if (!id)
+		id = "";
+	para_todos(f_salida, (void *)id);
+	if (rt_pitido_salida(id) && !rt_en_directo())
+		rt_pitido_auto_probar_luego();
+}
+
+const char *ritmotron_ui_salida(void)
+{
+	static char id[256];
+	id[0] = 0;
+	pthread_mutex_lock(&vivos_mtx);
+	struct ritmotron *rt = primero();
+	if (rt) {
+		obs_data_t *s = obs_source_get_settings(rt->source);
+		snprintf(id, sizeof(id), "%s", obs_data_get_string(s, "salida_avisos"));
+		obs_data_release(s);
+	}
+	pthread_mutex_unlock(&vivos_mtx);
+	return id;
 }
 
 obs_source_t *ritmotron_ui_fuente(void)

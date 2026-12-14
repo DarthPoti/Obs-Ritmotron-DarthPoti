@@ -9,7 +9,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 : "${OBS_SRC:?Indica OBS_SRC (codigo de OBS Studio)}"
-VERSION=${VERSION:-1.0.0-beta.2}
+VERSION=${VERSION:-1.0.0-beta.3}
 OUT="$ROOT/build/macos"
 NAME="Ritmotron-$VERSION-macos"
 BUNDLE="$OUT/$NAME/ritmotron.plugin"
@@ -49,7 +49,7 @@ for f in "$ROOT"/src/*.c; do
     -I"$OUT/shim" -I"$OBS_SRC/libobs" -I"$OBS_SRC/UI/obs-frontend-api" \
     -c "$f" -o "$OUT/obj/$(basename "${f%.c}").o"
 done
-clang++ $ARCH "$OUT"/obj/*.o -bundle -undefined dynamic_lookup -lcurl \
+clang++ $ARCH "$OUT"/obj/*.o -bundle -undefined dynamic_lookup -lcurl -framework AudioToolbox -framework CoreAudio -framework CoreFoundation \
   -o "$BUNDLE/Contents/MacOS/ritmotron"
 
 cp -r "$ROOT/data/." "$BUNDLE/Contents/Resources/"

@@ -1,10 +1,11 @@
-# Ritmotron by DarthPoti - compila y prueba en Windows, macOS y Linux
-# (1.0.0-beta.2: NO publica releases)
-name: Fase 1 (beta, sin publicar)
+# Ritmotron by DarthPoti - compila y prueba en Windows, macOS y Linux.
+# Solo publica una release al subir una etiqueta v* (y si todas las pruebas pasan).
+name: Compilar, probar y publicar
 
 on:
   push:
     branches: ['claude/**', main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -189,3 +190,36 @@ jobs:
         with:
           name: macos
           path: build/macos/*.zip
+
+  publicar:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, windows-prueba, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: windows, path: dl/windows }
+      - uses: actions/download-artifact@v4
+        with: { name: linux, path: dl/linux }
+      - uses: actions/download-artifact@v4
+        with: { name: macos, path: dl/macos }
+      - name: Archivos de la release
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          mkdir dist
+          find dl -name "Ritmotron-$V-*" \( -name "*.zip" -o -name "*.tar.gz" -o -name "*.exe" \) -exec cp {} dist/ \;
+          # el instalador tambien dentro de un .zip (hay navegadores y correos que bloquean los .exe)
+          (cd dist && for e in *-instalador.exe; do zip -q "${e%.exe}.zip" "$e"; done)
+          cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+          ls -la
+          test "$(ls | wc -l)" -ge 5
+      - name: Descripcion (cabecera + novedades de esta version)
+        run: scripts/notas-release.sh "${GITHUB_REF_NAME#v}" > notas.md && cat notas.md
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Ritmotron ${{ github.ref_name }}
+          body_path: notas.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: dist/*
